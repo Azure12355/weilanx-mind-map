@@ -81,6 +81,9 @@ Each map is a single `.wmind` file containing **plain JSON**, structured as a ne
 - 🧾 Fixed key order and indentation, so git diffs stay clean
 - 🛠 Ships with a skill and the zero-dependency CLI `wm.mjs`: token-cheap outlines, topics addressed by path (`Product/MVP`), validation
 - 🔄 Saves after every edit; open canvases refresh when the file changes on disk
+- 🌱 Watch the agent draw: when an agent edits the map through the skill, every step plays as an animation (new topics grow out of their parent, siblings glide aside, deleted topics fold back), with a panel showing which agent, which skill and which step
+- 🔒 The canvas is read-only while the agent works. Zoom and pan freely; the camera follows the growth until you take over. Press Stop at any time: finished steps are kept and the agent is told to stop
+- ⏪ Afterwards, replay the whole process (0.5× / 1× / 2×) or undo all of the agent's edits in one click
 
 <table>
   <tr>

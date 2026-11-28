@@ -6,6 +6,8 @@ import { measure, type Metrics } from "./measure";
 import { t } from "./i18n";
 
 export interface Scene {
+  /** 这个场景对应的文档(动画里前后两版各自的联系线要从各自的文档取) */
+  doc: MindDoc;
   palette: Palette;
   look: Look;
   styles: Map<string, ResolvedStyle>;
@@ -48,5 +50,5 @@ export function buildScene(doc: MindDoc, dark: boolean): Scene {
   };
   visit(doc.root);
   for (const f of doc.floating ?? []) visit(f);
-  return { palette, look, styles, metrics, layout: layout(doc, sizes), topics, ranges };
+  return { doc, palette, look, styles, metrics, layout: layout(doc, sizes), topics, ranges };
 }

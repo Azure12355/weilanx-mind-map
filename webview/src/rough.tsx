@@ -137,13 +137,17 @@ export function roughPaths(id: string, geo: RoughGeo, s: RoughStyle): RPath[] {
   return hit;
 }
 
-export function Rough({ id, geo, style, opacity }: { id: string; geo: RoughGeo; style: RoughStyle; opacity?: number }) {
+/** reveal:0~1,描边从起点画到终点(生长动画用) */
+export function Rough({ id, geo, style, opacity, reveal }: { id: string; geo: RoughGeo; style: RoughStyle; opacity?: number; reveal?: number }) {
   const paths = roughPaths(id, geo, style);
+  const r = reveal === undefined || reveal >= 1 ? undefined : reveal;
   return (
     <g opacity={opacity}>
       {paths.map((p, i) =>
         p.fill ? (
-          <path key={i} d={p.d} fill={p.fill} stroke="none" />
+          <path key={i} d={p.d} fill={p.fill} stroke="none" opacity={r} />
+        ) : r !== undefined ? (
+          <path key={i} d={p.d} fill="none" stroke={p.stroke} strokeWidth={p.width} pathLength={1} strokeDasharray="1 1" strokeDashoffset={1 - r} strokeLinecap="round" strokeLinejoin="round" />
         ) : (
           <path key={i} d={p.d} fill="none" stroke={p.stroke} strokeWidth={p.width} strokeDasharray={p.dash} strokeLinecap="round" strokeLinejoin="round" />
         ),

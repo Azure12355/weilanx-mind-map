@@ -11,8 +11,13 @@ fs.mkdirSync(outDir, { recursive: true });
 
 /** 把共享样式包进 `body .wm-root { ... }`:共享样式里的 .wm-root 就是包裹层本身 */
 function scopedCss() {
-  const shared = fs.readFileSync("webview/src/style.css", "utf8").replace(/\.wm-root/g, "&");
-  return `${fs.readFileSync("src/obsidian/theme.css", "utf8")}\nbody .wm-root {\n${shared}\n}\n`;
+  // @keyframes / @property 不能嵌在选择器里,提到最外层
+  const hoisted = [];
+  const shared = fs
+    .readFileSync("webview/src/style.css", "utf8")
+    .replace(/@(?:keyframes|property)[^{]*\{(?:[^{}]|\{[^{}]*\})*\}/g, (m) => (hoisted.push(m), ""))
+    .replace(/\.wm-root/g, "&");
+  return `${fs.readFileSync("src/obsidian/theme.css", "utf8")}\n${hoisted.join("\n")}\nbody .wm-root {\n${shared}\n}\n`;
 }
 
 async function buildCss() {

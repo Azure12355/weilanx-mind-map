@@ -2,7 +2,7 @@
   "name": "weilanx-mind-map",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "weilanx",
   "icon": "media/logo.png",
   "license": "MIT",
@@ -269,6 +269,13 @@
           "default": true,
           "description": "%config.autoSave%"
         }
+      }
+    },
+    "configurationDefaults": {
+      "files.exclude": {
+        "**/.*.wmind.agent.json": true,
+        "**/.*.wmind.stop": true,
+        "**/.*.wmind.agent.json.tmp": true
       }
     }
   },

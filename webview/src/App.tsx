@@ -23,6 +23,8 @@ import { fitSize, onImageSize, primeSize, setBaseUri } from "./images";
 import { NotePopover, imageFromData, noteCommand } from "./NotePopover";
 import { setLang, t } from "./i18n";
 import { Icon } from "./icons";
+import { useAgent } from "./agent/useAgent";
+import { AgentHud, FollowPill } from "./agent/AgentHud";
 
 export interface Editing {
   id: string;
@@ -82,7 +84,8 @@ export function App({ host }: { host: Host }) {
   const [error, setError] = useState<ParseError | null>(null);
   const [issues, setIssues] = useState<Issue[]>([]);
   const [showIssues, setShowIssues] = useState(false);
-  const [readOnly, setReadOnly] = useState(false);
+  /** 文件本身只能读(格式问题) */
+  const [fileReadOnly, setReadOnly] = useState(false);
   const [hostKind, setHostKind] = useState<HostKind>("preview");
   const fileName = useRef("mindmap");
   const history = useRef(new History());
@@ -203,11 +206,49 @@ export function App({ host }: { host: Host }) {
   const sceneRef = useRef(scene);
   sceneRef.current = scene;
 
+  // Agent 会话:修改期间锁定画布、播放生长动画、回放、撤销整批修改
+  const agent = useAgent({
+    dark,
+    docRef,
+    sceneRef,
+    vpRef,
+    size,
+    setViewport,
+    onLock: () => {
+      if (editingRef.current) setEditing(null);
+      setNoteOpen(null);
+      setLinkingFrom(null);
+      setCtxMenu(null);
+    },
+  });
+  const agentRef = useRef(agent);
+  agentRef.current = agent;
+  const readOnly = fileReadOnly || agent.locked;
+  const agentName = agent.ui.session?.agent ?? "Agent";
+  /** 想改但被 Agent 锁住时给个提示;返回 true 表示不能改 */
+  const blocked = () => {
+    if (agentRef.current.locked) {
+      notifyRef.current(agentRef.current.ui.replay ? t("agentReplayLocked") : t("agentLocked", agentRef.current.ui.session?.agent ?? "Agent"));
+      return true;
+    }
+    return readOnly;
+  };
+  /** 用户自己缩放 / 平移:镜头不再自动跟随 */
+  const userSetViewport = useCallback(
+    (v: Viewport | ((v: Viewport) => Viewport)) => {
+      agentRef.current.userCamera();
+      setViewport(v);
+    },
+    [setViewport],
+  );
+
   const notify = useCallback((msg: string) => {
     setToast(msg);
     window.clearTimeout((notify as unknown as { timer?: number }).timer);
     (notify as unknown as { timer?: number }).timer = window.setTimeout(() => setToast(null), 2600);
   }, []);
+  const notifyRef = useRef(notify);
+  notifyRef.current = notify;
 
   // ---------- 文档读写 ----------
 
@@ -226,6 +267,8 @@ export function App({ host }: { host: Host }) {
     setIssues(r.issues);
     setReadOnly(r.readOnly);
     if (!initial && docRef.current) history.current.push(docRef.current);
+    if (initial) agentRef.current.own(r.doc, text);
+    else agentRef.current.external(docRef.current, r.doc, text);
     setDoc(r.doc);
     const idx = indexDoc(r.doc);
     setSelection(selRef.current.filter((id) => idx.has(id) || ops.findRange(r.doc!, id) || r.doc!.relationships?.some((x) => x.id === id)));
@@ -233,11 +276,15 @@ export function App({ host }: { host: Host }) {
     bump();
   };
 
-  const post = (d: MindDoc) => host.post({ type: "edit", text: serialize(d) });
+  const post = (d: MindDoc) => {
+    const text = serialize(d);
+    host.post({ type: "edit", text });
+    agentRef.current.own(d, text);
+  };
 
   const commit = (next: MindDoc, select?: string[]) => {
     const cur = docRef.current;
-    if (!cur || readOnly) return;
+    if (!cur || blocked()) return;
     if (next !== cur) {
       history.current.push(cur);
       setDoc(next);
@@ -257,7 +304,7 @@ export function App({ host }: { host: Host }) {
   };
 
   const undo = () => {
-    if (editingRef.current || !docRef.current) return;
+    if (editingRef.current || !docRef.current || blocked()) return;
     const prev = history.current.undo(docRef.current);
     if (!prev) return;
     setDoc(prev);
@@ -265,7 +312,7 @@ export function App({ host }: { host: Host }) {
     bump();
   };
   const redo = () => {
-    if (editingRef.current || !docRef.current) return;
+    if (editingRef.current || !docRef.current || blocked()) return;
     const next = history.current.redo(docRef.current);
     if (!next) return;
     setDoc(next);
@@ -285,7 +332,11 @@ export function App({ host }: { host: Host }) {
     setViewport({ k: kk, x: size.current.w / 2 - (b.x + b.w / 2) * kk, y: size.current.h / 2 - (b.y + b.h / 2) * kk });
   }, [setViewport]);
 
-  const zoom = (factor: number) => setViewport((v) => zoomAt(v, factor, size.current.w / 2, size.current.h / 2));
+  const zoom = (factor: number) => userSetViewport((v) => zoomAt(v, factor, size.current.w / 2, size.current.h / 2));
+  const userFit = () => {
+    agentRef.current.userCamera();
+    fit();
+  };
 
   const onSize = useCallback(
     (w: number, h: number) => {
@@ -340,7 +391,7 @@ export function App({ host }: { host: Host }) {
 
   const startEdit = (id: string, initial?: string) => {
     const d = docRef.current;
-    if (!d || readOnly) return;
+    if (!d || blocked()) return;
     const cur = textOf(d, id);
     if (cur === null) return;
     setSelection([id]);
@@ -390,14 +441,14 @@ export function App({ host }: { host: Host }) {
 
   const addTopic = (kind: "sibling" | "before" | "child" | "parent") => {
     const d = docRef.current;
-    if (!d || readOnly) return;
+    if (!d || blocked()) return;
     const ids = selectedTopics();
     addTopicTo(d, kind, ids.length ? ids[ids.length - 1] : d.root.id);
   };
 
   const remove = () => {
     const d = docRef.current;
-    if (!d || readOnly || !selRef.current.length) return;
+    if (!d || !selRef.current.length || blocked()) return;
     const ids = selRef.current.filter((id) => id !== d.root.id);
     if (!ids.length) return;
     // 删除后选中:下一个兄弟 → 上一个兄弟 → 父节点
@@ -418,7 +469,7 @@ export function App({ host }: { host: Host }) {
 
   const addRange = (kind: "summaries" | "boundaries") => {
     const d = docRef.current;
-    if (!d || readOnly) return;
+    if (!d || blocked()) return;
     const ids = selectedTopics();
     const r = ops.addRange(d, kind, ids, kind === "summaries" ? t("newSummary") : undefined);
     if (!r) {
@@ -431,7 +482,7 @@ export function App({ host }: { host: Host }) {
 
   const startLinking = () => {
     const ids = selectedTopics();
-    if (ids.length !== 1 || readOnly) return;
+    if (ids.length !== 1 || blocked()) return;
     setLinkingFrom(ids[0]);
     notify(t("linkHint"));
   };
@@ -506,7 +557,7 @@ export function App({ host }: { host: Host }) {
 
   const replaceIn = (ids: string[], find: string, replacement: string, caseSensitive: boolean) => {
     const d = docRef.current;
-    if (!d || readOnly) return;
+    if (!d || blocked()) return;
     safe(() => {
       const next = ops.replaceText(d, ids, find, replacement, caseSensitive);
       commit(next);
@@ -672,7 +723,7 @@ export function App({ host }: { host: Host }) {
     else if (c === "redo") redo();
     else if (c === "zoomIn") zoom(1.2);
     else if (c === "zoomOut") zoom(1 / 1.2);
-    else if (c === "fit") fit();
+    else if (c === "fit") userFit();
     else if (c === "export") exportAs("png");
     else if (c === "find" || c === "replace") openSearch(c);
   };
@@ -691,6 +742,7 @@ export function App({ host }: { host: Host }) {
         loadRef.current(m.text, true);
       } else if (m.type === "update") loadRef.current(m.text, false);
       else if (m.type === "command") runRef.current(m.command);
+      else if (m.type === "agent") agentRef.current.message(m);
       else if (m.type === "imageSaved") {
         const req = imageReqs.current.get(m.reqId);
         if (!req) return;
@@ -986,7 +1038,7 @@ export function App({ host }: { host: Host }) {
             <div className="wm-issues">
               <div className="wm-issues-head">
                 <Icon.warn />
-                <span>{readOnly ? t("readOnly") + " · " : ""}{t("issues", issues.length)}</span>
+                <span>{fileReadOnly ? t("readOnly") + " · " : ""}{t("issues", issues.length)}</span>
                 <button className="wm-link-btn" onClick={() => setShowIssues((s) => !s)}>
                   {showIssues ? t("hide") : t("show")}
                 </button>
@@ -1003,12 +1055,13 @@ export function App({ host }: { host: Host }) {
           {view === "map" ? (
             <Canvas
               doc={doc}
-              scene={scene}
+              scene={agent.view?.scene ?? scene}
+              anim={agent.view}
               selection={selection}
               linkingFrom={linkingFrom}
               readOnly={readOnly}
               viewport={viewport}
-              setViewport={setViewport}
+              setViewport={userSetViewport}
               onSize={onSize}
               spaceHeld={spaceHeld}
               api={canvasApi}
@@ -1022,6 +1075,23 @@ export function App({ host }: { host: Host }) {
             <Outline actions={actions} />
           )}
           {laser && view === "map" && <Laser onExit={exitLaser} />}
+          {view === "map" && <div className={"wm-agent-aura" + (agent.locked ? " wm-on" : "")} style={agent.ui.session?.agent?.toLowerCase().includes("claude") ? ({ "--wm-ah-accent": "#D97757" } as React.CSSProperties) : undefined} />}
+          <AgentHud
+            ui={agent.ui}
+            onStop={() => agent.stop(() => host.post({ type: "agentStop" }))}
+            onReplay={agent.replay}
+            onExitReplay={agent.exitReplay}
+            onUndo={() => {
+              const b = agent.undoAll();
+              if (b) {
+                commit(b);
+                notify(t("agentUndone", agentName));
+              }
+            }}
+            onDismiss={agent.dismiss}
+            onSpeed={agent.cycleSpeed}
+          />
+          {view === "map" && (agent.ui.phase === "active" || agent.ui.replay) && !agent.ui.follow && <FollowPill agent={agentName} onClick={() => agent.setFollow(true)} />}
           {search && view === "map" && (
             <SearchBar
               doc={doc}
@@ -1093,7 +1163,7 @@ export function App({ host }: { host: Host }) {
               <button title={t("zoomOut")} onClick={() => zoom(1 / 1.2)}>
                 <Icon.minus />
               </button>
-              <button className="wm-zoom-pct" title={t("fit")} onClick={fit}>
+              <button className="wm-zoom-pct" title={t("fit")} onClick={userFit}>
                 {Math.round(viewport.k * 100)}%
               </button>
               <button title={t("zoomIn")} onClick={() => zoom(1.2)}>

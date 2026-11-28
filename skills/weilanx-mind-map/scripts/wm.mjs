@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
 // src/cli/wm.ts
-import * as fs from "fs";
-import * as path from "path";
+import * as fs2 from "fs";
+import * as path2 from "path";
 
 // src/core/id.ts
 var CHARS = "0123456789abcdefghijklmnopqrstuvwxyz";
@@ -495,9 +495,9 @@ function indexDoc(doc) {
   if (map) return map;
   map = /* @__PURE__ */ new Map();
   const m = map;
-  const visit = (t, parent, index, depth, tree, path2) => {
-    m.set(t.id, { topic: t, parent, index, depth, loc: { tree, path: path2 } });
-    (t.children ?? []).forEach((c, i) => visit(c, t, i, depth + 1, tree, [...path2, i]));
+  const visit = (t, parent, index, depth, tree, path3) => {
+    m.set(t.id, { topic: t, parent, index, depth, loc: { tree, path: path3 } });
+    (t.children ?? []).forEach((c, i) => visit(c, t, i, depth + 1, tree, [...path3, i]));
   };
   visit(doc.root, null, -1, 0, -1, []);
   (doc.floating ?? []).forEach((f, i) => visit(f, null, -1, 0, i, []));
@@ -538,12 +538,12 @@ function allIds(doc) {
   for (const r of doc.relationships ?? []) s.add(r.id);
   return s;
 }
-function splitPath(path2) {
+function splitPath(path3) {
   const parts = [];
   let cur = "";
-  for (let i = 0; i < path2.length; i++) {
-    const ch = path2[i];
-    if (ch === "\\" && path2[i + 1] === "/") {
+  for (let i = 0; i < path3.length; i++) {
+    const ch = path3[i];
+    if (ch === "\\" && path3[i + 1] === "/") {
       cur += "/";
       i++;
     } else if (ch === "/") {
@@ -566,8 +566,8 @@ function topicPath(doc, id) {
   }
   return parts.join("/");
 }
-function findByPath(doc, path2) {
-  const segs = splitPath(path2);
+function findByPath(doc, path3) {
+  const segs = splitPath(path3);
   if (!segs.length) return [];
   const norm = (s) => s.replace(/\s+/g, " ").trim();
   let level = [doc.root, ...doc.floating ?? []].filter((t) => norm(t.text) === segs[0]);
@@ -677,9 +677,9 @@ function entry(doc, id) {
 }
 function updateAt(doc, id, fn) {
   const e = entry(doc, id);
-  const rebuild = (t, path2) => {
-    if (!path2.length) return fn(t);
-    const [i, ...rest] = path2;
+  const rebuild = (t, path3) => {
+    if (!path3.length) return fn(t);
+    const [i, ...rest] = path3;
     return { ...t, children: t.children.map((c, j) => j === i ? rebuild(c, rest) : c) };
   };
   if (e.loc.tree < 0) return { ...doc, root: rebuild(doc.root, e.loc.path) };
@@ -1227,6 +1227,86 @@ var THEMES = [
   }
 ];
 
+// src/core/agent.ts
+var STALE_MS = 10 * 6e4;
+function sessionName(wmindBase) {
+  return `.${wmindBase}.agent.json`;
+}
+function stopName(wmindBase) {
+  return `.${wmindBase}.stop`;
+}
+function textRev(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+function parseSession(text) {
+  try {
+    const o = JSON.parse(text);
+    if (!o || o.v !== 1 || typeof o.id !== "string" || !Array.isArray(o.steps)) return null;
+    return o;
+  } catch {
+    return null;
+  }
+}
+function parseStop(text) {
+  try {
+    const o = JSON.parse(text);
+    return o && typeof o.sessionId === "string" ? o : null;
+  } catch {
+    return null;
+  }
+}
+function quote2(s, max = 18) {
+  const one2 = (s ?? "").replace(/\s*\n\s*/g, " ").trim() || "(\u7A7A)";
+  return "\u300C" + (one2.length > max ? one2.slice(0, max - 1) + "\u2026" : one2) + "\u300D";
+}
+function quoteList(list, max = 3) {
+  const shown = list.slice(0, max).map((s) => quote2(s, 14)).join("");
+  return list.length > max ? `${shown} \u7B49 ${list.length} \u4E2A` : shown;
+}
+
+// src/node/agentFiles.ts
+import * as fs from "fs";
+import * as path from "path";
+function sessionFile(wmind) {
+  return path.join(path.dirname(wmind), sessionName(path.basename(wmind)));
+}
+function stopFile(wmind) {
+  return path.join(path.dirname(wmind), stopName(path.basename(wmind)));
+}
+function readSession(wmind) {
+  try {
+    return parseSession(fs.readFileSync(sessionFile(wmind), "utf8"));
+  } catch {
+    return null;
+  }
+}
+function readStop(wmind) {
+  try {
+    return parseStop(fs.readFileSync(stopFile(wmind), "utf8"));
+  } catch {
+    return null;
+  }
+}
+function writeSession(wmind, s) {
+  const target = sessionFile(wmind);
+  const tmp = target + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(s, null, 2), "utf8");
+  fs.renameSync(tmp, target);
+}
+function removeSessionFiles(wmind) {
+  for (const f of [sessionFile(wmind), stopFile(wmind)]) {
+    try {
+      fs.unlinkSync(f);
+    } catch {
+    }
+  }
+}
+
 // src/cli/wm.ts
 var HELP = `wm \u2014 \u8BFB\u5199 .wmind \u601D\u7EF4\u5BFC\u56FE(\u7EAF JSON)
 
@@ -1250,11 +1330,19 @@ var HELP = `wm \u2014 \u8BFB\u5199 .wmind \u601D\u7EF4\u5BFC\u56FE(\u7EAF JSON)
   wm doc      <file> [--theme \u540D\u79F0] [--look standard|hand] [--fill hachure|cross-hatch|solid|dots|dashed|zigzag|none] [--structure map|logic|org|tree]
   wm from-md  <md \u6587\u4EF6> -o <file> [--title \u4E2D\u5FC3\u4E3B\u9898]    Markdown \u5927\u7EB2 \u2192 \u5BFC\u56FE
 
+Agent \u4F1A\u8BDD(\u63D2\u4EF6\u636E\u6B64\u5728\u753B\u5E03\u4E0A\u9010\u6B65\u64AD\u653E\u4FEE\u6539\u8FC7\u7A0B,\u5E76\u5728\u4FEE\u6539\u671F\u95F4\u9501\u5B9A\u753B\u5E03)
+  wm session begin  <file> [--title \u8FD9\u6B21\u8981\u505A\u4EC0\u4E48] [--agent \u540D\u5B57]   \u5F00\u59CB\u4FEE\u6539\u524D\u8C03\u7528
+  wm session end    <file>                                         \u6539\u5B8C(\u6216\u88AB\u505C\u6B62)\u540E\u8C03\u7528
+  wm session status <file>
+  \u7528\u6237\u5728\u753B\u5E03\u4E0A\u70B9\u300C\u505C\u6B62\u300D\u540E,\u4FEE\u6539\u547D\u4EE4\u4F1A\u5931\u8D25\u5E76\u9000\u51FA\u7801 3:\u505C\u4E0B\u6765,\u544A\u8BC9\u7528\u6237\u5DF2\u7ECF\u5B8C\u6210\u4E86\u54EA\u4E9B\u6B65\u9AA4,\u7136\u540E\u8FD0\u884C session end\u3002
+
 \u6837\u5F0F\u952E:shape fill border borderWidth textColor fontSize bold italic strike lineColor lineWidth lineStyle fillStyle textAlign
 \u4E3B\u9898:${THEMES.map((t) => t.id).join(" ")}
 \u6807\u8BB0:priority-1..9  task-0/25/50/75/100  flag-<\u8272>  star-<\u8272>  smiley-happy/laugh/sad/angry/surprised
       symbol-question/exclamation/check/cross/idea   (\u8272:red orange yellow green blue purple)`;
 var UsageError = class extends Error {
+};
+var StoppedError = class extends Error {
 };
 var BOOL_FLAGS = /* @__PURE__ */ new Set(["ids", "json", "note", "link", "structure", "all-style"]);
 function parseArgs(argv, boolFlags = BOOL_FLAGS) {
@@ -1288,14 +1376,103 @@ var one = (a, k) => a.flags.get(k)?.[a.flags.get(k).length - 1];
 var many = (a, k) => a.flags.get(k) ?? [];
 var unescape = (s) => s.replace(/\\n/g, "\n");
 function load(file) {
-  if (!fs.existsSync(file)) throw new UsageError(`\u6587\u4EF6\u4E0D\u5B58\u5728:${file}`);
-  const r = parse(fs.readFileSync(file, "utf8"));
+  if (!fs2.existsSync(file)) throw new UsageError(`\u6587\u4EF6\u4E0D\u5B58\u5728:${file}`);
+  const r = parse(fs2.readFileSync(file, "utf8"));
   if (!r.doc) throw new Error(`${file} \u4E0D\u662F\u5408\u6CD5 JSON(\u7B2C ${r.error.line} \u884C\u7B2C ${r.error.column} \u5217):${r.error.message}`);
   if (r.readOnly) throw new Error(r.issues[0].message);
   return r.doc;
 }
-function save(file, doc) {
-  fs.writeFileSync(file, serialize(doc), "utf8");
+function save(file, doc, cmd, label) {
+  const text = serialize(doc);
+  if (cmd && label && sessionsOn()) {
+    const old = fs2.existsSync(file) ? fs2.readFileSync(file, "utf8") : "";
+    if (old === text) return;
+    recordStep(file, cmd, label, old, text);
+  }
+  fs2.writeFileSync(file, text, "utf8");
+}
+var sessionsOn = () => process.env.WM_AGENT_SESSION !== "0";
+function skillName() {
+  const dir = path2.dirname(path2.dirname(path2.resolve(process.argv[1] ?? "")));
+  const name = path2.basename(dir);
+  return /mind-map/.test(name) ? name : "weilanx-mind-map";
+}
+function agentName(flag) {
+  if (flag) return flag;
+  const env = process.env;
+  if (env.WM_AGENT) return env.WM_AGENT;
+  if (env.CLAUDECODE || env.CLAUDE_CODE_ENTRYPOINT) return "Claude";
+  if (Object.keys(env).some((k) => k.startsWith("CODEX_"))) return "Codex";
+  return "Agent";
+}
+function newSessionId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+function liveSession(abs) {
+  const s = readSession(abs);
+  if (s && Date.now() - s.updatedAt > STALE_MS) {
+    removeSessionFiles(abs);
+    return null;
+  }
+  return s;
+}
+function startSession(abs, before, opts) {
+  removeSessionFiles(abs);
+  const now = Date.now();
+  return {
+    v: 1,
+    id: newSessionId(),
+    agent: agentName(opts.agent),
+    skill: skillName(),
+    ...opts.title ? { title: opts.title } : {},
+    ...opts.implicit ? { implicit: true } : {},
+    startedAt: now,
+    updatedAt: now,
+    baseRev: textRev(before),
+    steps: []
+  };
+}
+function recordStep(file, cmd, label, before, after) {
+  const abs = path2.resolve(file);
+  let s = liveSession(abs);
+  const stop = readStop(abs);
+  if (s && stop && stop.sessionId === s.id) throw new StoppedError(stoppedMessage(s));
+  if (!s) s = startSession(abs, before, { implicit: true });
+  const now = Date.now();
+  s.steps.push({ n: s.steps.length + 1, cmd, label, rev: textRev(after), at: now });
+  s.updatedAt = now;
+  writeSession(abs, s);
+}
+function stoppedMessage(s) {
+  const done = s.steps.length ? `\u5DF2\u5B8C\u6210\u7684 ${s.steps.length} \u6B65\u4FDD\u7559\u5728\u5BFC\u56FE\u91CC:
+` + s.steps.map((x) => `  ${x.n}. ${x.label}`).join("\n") : "\u8FD9\u6B21\u4F1A\u8BDD\u8FD8\u6CA1\u6709\u5B8C\u6210\u4EFB\u4F55\u4FEE\u6539\u3002";
+  return `\u7528\u6237\u5728\u753B\u5E03\u4E0A\u70B9\u4E86\u300C\u505C\u6B62\u300D,\u8FD9\u6B21\u4FEE\u6539\u6CA1\u6709\u5199\u5165\u3002\u8BF7\u4E0D\u8981\u518D\u4FEE\u6539\u8FD9\u4E2A\u5BFC\u56FE(\u4E5F\u4E0D\u8981\u91CD\u65B0 session begin \u7ED5\u8FC7),\u8FD0\u884C wm session end,\u7136\u540E\u544A\u8BC9\u7528\u6237\u505C\u5728\u4E86\u54EA\u4E00\u6B65\u3002
+${done}`;
+}
+function runSession(a, out) {
+  const [sub, file] = a.pos;
+  if (!sub || !["begin", "end", "status"].includes(sub)) throw new UsageError("\u7528\u6CD5:wm session begin|end|status <file>");
+  if (!file) throw new UsageError("\u7F3A\u5C11\u6587\u4EF6\u53C2\u6570");
+  const abs = path2.resolve(file);
+  if (sub === "begin") {
+    const before = fs2.existsSync(abs) ? fs2.readFileSync(abs, "utf8") : "";
+    const s2 = startSession(abs, before, { title: one(a, "title"), agent: one(a, "agent") });
+    writeSession(abs, s2);
+    out(`\u2713 \u4F1A\u8BDD\u5F00\u59CB(${s2.agent} \xB7 ${s2.skill}),\u753B\u5E03\u8FDB\u5165\u53EA\u8BFB\u5E76\u5F00\u59CB\u64AD\u653E\u4FEE\u6539\u8FC7\u7A0B`);
+    return 0;
+  }
+  const s = readSession(abs);
+  const stop = readStop(abs);
+  const stopped = !!s && !!stop && stop.sessionId === s.id;
+  if (sub === "status") {
+    if (!s) out("\u6CA1\u6709\u8FDB\u884C\u4E2D\u7684\u4F1A\u8BDD");
+    else out(`${stopped ? "\u5DF2\u88AB\u7528\u6237\u505C\u6B62" : "\u8FDB\u884C\u4E2D"} \xB7 ${s.agent} \xB7 \u5DF2\u5B8C\u6210 ${s.steps.length} \u6B65${s.title ? " \xB7 " + s.title : ""}`);
+    return 0;
+  }
+  removeSessionFiles(abs);
+  if (!s) out("\u2713 \u6CA1\u6709\u8FDB\u884C\u4E2D\u7684\u4F1A\u8BDD");
+  else out(`\u2713 \u4F1A\u8BDD\u7ED3\u675F,\u5171 ${s.steps.length} \u6B65${stopped ? "(\u7528\u6237\u4E2D\u9014\u505C\u6B62)" : ""}`);
+  return 0;
 }
 function parseValue(v) {
   if (v === "true") return true;
@@ -1333,6 +1510,9 @@ function jsonTree(t) {
   if (t.children?.length) o.children = t.children.map(jsonTree);
   return o;
 }
+function changedParts(a, names) {
+  return Object.entries(names).filter(([k]) => a.flags.has(k)).map(([, v]) => v);
+}
 function run(argv) {
   const [cmd, ...rest] = argv;
   const out = (s) => process.stdout.write(s.endsWith("\n") ? s : s + "\n");
@@ -1341,6 +1521,7 @@ function run(argv) {
     return 0;
   }
   const a = parseArgs(rest);
+  if (cmd === "session") return runSession(a, out);
   const file = a.pos[0];
   if (!file && cmd !== "help") throw new UsageError("\u7F3A\u5C11\u6587\u4EF6\u53C2\u6570");
   switch (cmd) {
@@ -1366,7 +1547,7 @@ function run(argv) {
       out(toMarkdown(load(file)));
       return 0;
     case "validate": {
-      const text = fs.readFileSync(file, "utf8");
+      const text = fs2.readFileSync(file, "utf8");
       const r = parse(text);
       if (!r.doc) {
         out(`\u2717 JSON \u8BED\u6CD5\u9519\u8BEF(\u7B2C ${r.error.line} \u884C\u7B2C ${r.error.column} \u5217):${r.error.message}`);
@@ -1382,10 +1563,10 @@ function run(argv) {
       return 1;
     }
     case "new": {
-      if (fs.existsSync(file)) throw new UsageError(`\u6587\u4EF6\u5DF2\u5B58\u5728:${file}`);
-      const title = a.pos.slice(1).join(" ") || path.basename(file, ".wmind");
+      if (fs2.existsSync(file)) throw new UsageError(`\u6587\u4EF6\u5DF2\u5B58\u5728:${file}`);
+      const title = a.pos.slice(1).join(" ") || path2.basename(file, ".wmind");
       const doc = newDoc(unescape(title));
-      save(file, doc);
+      save(file, doc, "new", `\u65B0\u5EFA\u5BFC\u56FE${quote2(doc.root.text)}`);
       out(doc.root.id);
       return 0;
     }
@@ -1403,13 +1584,14 @@ function run(argv) {
         ids.push(r.id);
         if (index !== void 0) index++;
       }
-      save(file, doc);
+      save(file, doc, "add", `\u5728${quote2(parent.text)}\u4E0B\u6DFB\u52A0${quoteList(texts.map(unescape))}`);
       out(ids.join("\n"));
       return 0;
     }
     case "set": {
       let doc = load(file);
       const t = ref(doc, a.pos[1]);
+      const oldText = t.text;
       const text = one(a, "text");
       if (text !== void 0) doc = setText(doc, t.id, unescape(text));
       const style = many(a, "style");
@@ -1435,7 +1617,9 @@ function run(argv) {
         if (st && !STRUCTURES.includes(st)) throw new UsageError(`\u672A\u77E5\u7ED3\u6784:${st}`);
         doc = updateTopic(doc, t.id, { structure: st || void 0 });
       }
-      save(file, doc);
+      const what = changedParts(a, { style: "\u6837\u5F0F", marker: "\u6807\u8BB0", label: "\u6807\u7B7E", note: "\u5907\u6CE8", link: "\u94FE\u63A5", collapsed: col === "true" ? "\u6298\u53E0" : "\u5C55\u5F00", look: "\u753B\u6CD5", structure: "\u7ED3\u6784" });
+      const label = text !== void 0 && unescape(text) !== oldText ? `\u628A${quote2(oldText)}\u6539\u6210${quote2(unescape(text))}` + (what.length ? `,\u5E76\u4FEE\u6539${what.join("\u3001")}` : "") : `\u4FEE\u6539${quote2(oldText)}\u7684${what.join("\u3001") || "\u5185\u5BB9"}`;
+      save(file, doc, "set", label);
       out(`\u2713 ${topicPath(doc, t.id)}`);
       return 0;
     }
@@ -1450,7 +1634,8 @@ function run(argv) {
       if (a.flags.has("note")) doc = updateTopic(doc, t.id, { note: void 0 });
       if (a.flags.has("link")) doc = updateTopic(doc, t.id, { link: void 0 });
       if (a.flags.has("structure")) doc = updateTopic(doc, t.id, { structure: void 0 });
-      save(file, doc);
+      const what = changedParts(a, { "all-style": "\u5168\u90E8\u6837\u5F0F", style: "\u6837\u5F0F", marker: "\u6807\u8BB0", label: "\u6807\u7B7E", note: "\u5907\u6CE8", link: "\u94FE\u63A5", structure: "\u7ED3\u6784" });
+      save(file, doc, "unset", `\u6E05\u9664${quote2(t.text)}\u7684${what.join("\u3001") || "\u8BBE\u7F6E"}`);
       out(`\u2713 ${topicPath(doc, t.id)}`);
       return 0;
     }
@@ -1460,7 +1645,7 @@ function run(argv) {
       const parent = ref(doc, one(a, "parent"), "--parent");
       const idx = one(a, "index");
       doc = move(doc, t.id, parent.id, idx === void 0 ? void 0 : Number(idx));
-      save(file, doc);
+      save(file, doc, "move", `\u628A${quote2(t.text)}\u79FB\u5230${quote2(parent.text)}\u4E0B`);
       out(`\u2713 ${topicPath(doc, t.id)}`);
       return 0;
     }
@@ -1470,11 +1655,12 @@ function run(argv) {
       if (!targets.length) throw new UsageError("\u7F3A\u5C11\u8981\u5220\u9664\u7684\u8282\u70B9");
       if (targets.some((t) => t.id === doc.root.id)) throw new UsageError("\u4E2D\u5FC3\u4E3B\u9898\u4E0D\u80FD\u5220\u9664");
       const paths = targets.map((t) => topicPath(doc, t.id));
+      const withKids = targets.some((t) => t.children?.length);
       doc = remove(
         doc,
         targets.map((t) => t.id)
       );
-      save(file, doc);
+      save(file, doc, "rm", `\u5220\u9664${quoteList(targets.map((t) => t.text))}${withKids ? "\u53CA\u5176\u5B50\u4E3B\u9898" : ""}`);
       for (const p of paths) out(`\u2713 \u5DF2\u5220\u9664 ${p}`);
       return 0;
     }
@@ -1484,7 +1670,7 @@ function run(argv) {
       const to = ref(doc, a.pos[2], "\u7EC8\u70B9");
       const text = one(a, "text");
       const r = addRelationship(doc, from.id, to.id, text ? { text: unescape(text) } : {});
-      save(file, r.doc);
+      save(file, r.doc, "rel", `\u8FDE\u63A5${quote2(from.text)} \u2192 ${quote2(to.text)}`);
       out(r.id);
       return 0;
     }
@@ -1494,7 +1680,9 @@ function run(argv) {
       const ids = a.pos.slice(1).map((r2) => ref(doc, r2).id);
       const r = addRange(doc, cmd === "summary" ? "summaries" : "boundaries", ids, one(a, "text") ?? (cmd === "summary" ? "\u6982\u62EC" : void 0));
       if (!r) throw new UsageError("\u8FD9\u4E9B\u8282\u70B9\u5FC5\u987B\u662F\u540C\u4E00\u4E2A\u7236\u8282\u70B9\u4E0B\u7684\u5144\u5F1F\u8282\u70B9");
-      save(file, r.doc);
+      const texts = a.pos.slice(1).map((x) => ref(doc, x).text);
+      const span = texts.length > 1 ? `${quote2(texts[0])}\u5230${quote2(texts[texts.length - 1])}` : quote2(texts[0]);
+      save(file, r.doc, cmd, `\u7ED9${span}\u52A0${cmd === "summary" ? "\u6982\u62EC" : "\u5916\u6846"}`);
       out(r.id);
       return 0;
     }
@@ -1520,17 +1708,25 @@ function run(argv) {
         if (!STRUCTURES.includes(st)) throw new UsageError(`\u672A\u77E5\u7ED3\u6784:${st}`);
         doc = setDocProp(doc, "structure", st);
       }
-      save(file, doc);
+      const parts = [];
+      if (theme !== void 0) parts.push(`\u4E3B\u9898\u6362\u6210 ${theme}`);
+      if (look !== void 0) parts.push(look === "hand" ? "\u6539\u6210\u624B\u7ED8\u753B\u6CD5" : "\u6539\u6210\u6807\u51C6\u753B\u6CD5");
+      if (fill !== void 0) parts.push(`\u586B\u5145\u6539\u6210 ${fill}`);
+      if (st !== void 0) parts.push(`\u7ED3\u6784\u6539\u6210 ${st}`);
+      save(file, doc, "doc", parts.join(",") || "\u4FEE\u6539\u5BFC\u56FE\u8BBE\u7F6E");
       out("\u2713");
       return 0;
     }
     case "from-md": {
       const target = one(a, "o");
       if (!target) throw new UsageError("\u7F3A\u5C11 -o <\u8F93\u51FA\u6587\u4EF6>");
-      const md = fs.readFileSync(file, "utf8");
-      const title = one(a, "title") ?? path.basename(file).replace(/\.(md|markdown)$/i, "");
+      const md = fs2.readFileSync(file, "utf8");
+      const title = one(a, "title") ?? path2.basename(file).replace(/\.(md|markdown)$/i, "");
       const doc = fromMarkdown(md, title);
-      save(target, doc);
+      let count = 0;
+      const walk2 = (t) => (count++, (t.children ?? []).forEach(walk2));
+      walk2(doc.root);
+      save(target, doc, "from-md", `\u4ECE Markdown \u751F\u6210\u5BFC\u56FE${quote2(doc.root.text)}(${count} \u4E2A\u4E3B\u9898)`);
       out(`\u2713 \u5DF2\u751F\u6210 ${target}`);
       return 0;
     }
@@ -1548,6 +1744,10 @@ function main() {
       for (const c of err.candidates) process.stderr.write(`  ${c}
 `);
       process.exitCode = 1;
+    } else if (err instanceof StoppedError) {
+      process.stderr.write(`\u2717 ${err.message}
+`);
+      process.exitCode = 3;
     } else if (err instanceof UsageError) {
       process.stderr.write(`\u2717 ${err.message}
   \u8FD0\u884C wm help \u67E5\u770B\u7528\u6CD5

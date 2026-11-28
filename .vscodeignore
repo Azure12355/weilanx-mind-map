@@ -1,0 +1,11 @@
+# 只打包插件运行要用的:out/、media/、schema/、package*.json、README、LICENSE
+**
+!out/**
+!media/logo.png
+!schema/**
+!package.json
+!package.nls*.json
+!README.md
+!README.zh-CN.md
+!LICENSE
+!skills/**

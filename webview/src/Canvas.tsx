@@ -9,6 +9,9 @@ import type { Scene } from "./scene";
 import { TopicNode } from "./TopicNode";
 import { Rough } from "./rough";
 import { imageBroken } from "./images";
+import type { Edge } from "../../src/core/layout";
+import type { AnimView } from "./agent/director";
+import { easeOutCubic } from "./agent/motion";
 
 export interface Viewport {
   x: number;
@@ -58,6 +61,8 @@ interface Props {
   currentMatch: string | null;
   /** 手绘字体首次加载中:先不显示图形,避免按回退字体排版后再跳动 */
   pending?: boolean;
+  /** Agent 修改的生长动画:有 frame 时按帧画节点和连线 */
+  anim?: AnimView | null;
 }
 
 type Drag =
@@ -70,7 +75,10 @@ type Drag =
 const IMG_MIN_W = 40;
 const IMG_MAX_W = 800;
 
-export function Canvas({ doc, scene, selection, linkingFrom, readOnly, viewport, setViewport, onSize, spaceHeld, api, showBranches, showRelationships, matches, currentMatch, pending }: Props) {
+export function Canvas({ doc: liveDoc, scene, selection, linkingFrom, readOnly, viewport, setViewport, onSize, spaceHeld, api, showBranches, showRelationships, matches, currentMatch, pending, anim }: Props) {
+  // 播放动画时画的是动画里那一版;平时 scene.doc 就是当前文档
+  const doc = anim ? scene.doc : liveDoc;
+  const frame = anim?.frame;
   const wrapRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const dragRef = useRef<Drag | null>(null);
@@ -392,31 +400,37 @@ export function Canvas({ doc, scene, selection, linkingFrom, readOnly, viewport,
     return s;
   }, [nodeDrag?.ids, L, doc]);
 
-  const edges = L.edges.map((e) => {
-    const ps = scene.styles.get(e.from)!;
-    const cs = scene.styles.get(e.to)!;
+  const drawEdge = (e: Edge, sc: Scene, key: string, alpha = 1, reveal?: number) => {
+    const ps = sc.styles.get(e.from);
+    const cs = sc.styles.get(e.to);
+    if (!ps || !cs) return null;
+    const hand = sc.look === "hand";
     // 中心主题连出的线用各分支自己的颜色
     const color = ps.kind === "root" ? cs.branchColor : ps.lineColor;
-    const dim = dragging.has(e.to);
+    const dim = dragging.has(e.to) ? 0.3 : 1;
+    const op = dim * alpha;
     // 手绘:锥形粗线改成加粗的抖动曲线,其余线条直接抖动
     if (hand) {
       const style = e.orient === "v" && ps.lineStyle === "curve" ? "elbow" : ps.lineStyle;
-      const pb = L.nodes.get(e.from);
+      const pb = sc.layout.nodes.get(e.from);
       const inset = e.orient === "h" && !e.fromRoot && ps.shape === "underline" && pb ? Math.min(24, pb.w * 0.3) : 0;
       const width = e.fromRoot && ps.lineStyle === "curve" ? Math.max(2.5, ps.lineWidth) : ps.lineWidth;
-      return <Rough key={e.to} id={"e-" + e.to} geo={{ t: "path", d: edgePath(e, style, inset), size: Math.hypot(e.x2 - e.x1, e.y2 - e.y1) }} style={{ stroke: color, strokeWidth: width }} opacity={dim ? 0.3 : 1} />;
+      return <Rough key={key} id={"e-" + e.to} geo={{ t: "path", d: edgePath(e, style, inset), size: Math.hypot(e.x2 - e.x1, e.y2 - e.y1) }} style={{ stroke: color, strokeWidth: width }} opacity={op} reveal={reveal} />;
     }
     if (e.fromRoot && ps.lineStyle === "curve") {
-      return <path key={e.to} d={taperPath(e, ps.lineWidth * 2.2, Math.max(1.5, ps.lineWidth * 0.6))} fill={color} opacity={dim ? 0.3 : 1} />;
+      return <path key={key} d={taperPath(e, ps.lineWidth * 2.2, Math.max(1.5, ps.lineWidth * 0.6))} fill={color} opacity={op} />;
     }
     // 组织结构图里曲线会在父节点处挤成一束,改用圆角折线
     const style = e.orient === "v" && ps.lineStyle === "curve" ? "elbow" : ps.lineStyle;
     // 父节点有填充色块或是下划线样式时,起点缩进去被盖住,线从边缘自然散出
-    const pb = L.nodes.get(e.from);
+    const pb = sc.layout.nodes.get(e.from);
     const hides = ps.fill !== "none" || ps.shape === "underline";
     const inset = e.orient === "h" && hides && pb ? Math.min(24, pb.w * 0.3) : 0;
-    return <path key={e.to} d={edgePath(e, style, inset)} fill="none" stroke={color} strokeWidth={ps.lineWidth} strokeLinecap="round" opacity={dim ? 0.3 : 1} />;
-  });
+    return <path key={key} d={edgePath(e, style, inset)} fill="none" stroke={color} strokeWidth={ps.lineWidth} strokeLinecap="round" opacity={op} />;
+  };
+  const sceneOf = (side: "from" | "to") => (side === "from" && anim?.from) || scene;
+  const edges = frame ? frame.edges.map((fe) => drawEdge(fe.edge, sceneOf(fe.side), fe.side + fe.key, fe.alpha, fe.reveal)) : L.edges.map((e) => drawEdge(e, scene, e.to));
+  const decorAlpha = (id: string) => frame?.decor.get(id) ?? 1;
 
   const boundaries = L.boundaries.map((g) => {
     const r = scene.ranges.get(g.id);
@@ -427,7 +441,7 @@ export function Canvas({ doc, scene, selection, linkingFrom, readOnly, viewport,
     const selected = sel.has(g.id);
     const label = r.range.text;
     return (
-      <g key={g.id} data-kind="boundary" data-id={g.id}>
+      <g key={g.id} data-kind="boundary" data-id={g.id} opacity={decorAlpha(g.id)}>
         {hand ? (
           <g transform={`translate(${g.x},${g.y})`}>
             <rect width={g.w} height={g.h} fill={fill === "none" ? "transparent" : fill} />
@@ -459,11 +473,12 @@ export function Canvas({ doc, scene, selection, linkingFrom, readOnly, viewport,
 
   const summaries = L.summaries.map((g) => {
     const st = scene.styles.get(g.id);
+    const a = decorAlpha(g.id + "#bracket");
     if (hand) {
       const stroke = st && st.border !== "none" ? st.border : (st?.branchColor ?? P.relationship);
-      return <Rough key={g.id} id={g.id + "-bracket"} geo={{ t: "path", d: bracketPath(g), size: 60 }} style={{ stroke, strokeWidth: 1.6 }} />;
+      return <Rough key={g.id} id={g.id + "-bracket"} geo={{ t: "path", d: bracketPath(g), size: 60 }} style={{ stroke, strokeWidth: 1.6 }} reveal={a < 1 ? a : undefined} />;
     }
-    return <path key={g.id} d={bracketPath(g)} fill="none" stroke={st?.border !== "none" ? st?.border : st.branchColor} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />;
+    return <path key={g.id} d={bracketPath(g)} fill="none" stroke={st?.border !== "none" ? st?.border : st.branchColor} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" pathLength={a < 1 ? 1 : undefined} strokeDasharray={a < 1 ? "1 1" : undefined} strokeDashoffset={a < 1 ? 1 - a : undefined} />;
   });
 
   const rels = (doc.relationships ?? []).map((r) => {
@@ -480,7 +495,7 @@ export function Canvas({ doc, scene, selection, linkingFrom, readOnly, viewport,
     const ah = 8 + width * 1.5;
     const arrow = `M${g.end.x},${g.end.y} L${g.end.x - ah * Math.cos(g.angle - 0.42)},${g.end.y - ah * Math.sin(g.angle - 0.42)} L${g.end.x - ah * Math.cos(g.angle + 0.42)},${g.end.y - ah * Math.sin(g.angle + 0.42)} Z`;
     return (
-      <g key={r.id} data-kind="rel" data-id={r.id}>
+      <g key={r.id} data-kind="rel" data-id={r.id} opacity={decorAlpha(r.id)}>
         <path d={g.d} fill="none" stroke="transparent" strokeWidth={14} />
         {hand ? (
           <>
@@ -525,13 +540,14 @@ export function Canvas({ doc, scene, selection, linkingFrom, readOnly, viewport,
     );
   });
 
-  const renderNode = (box: NodeBox, ghost = false) => {
+  const renderNode = (box: NodeBox, ghost = false, sc: Scene = scene) => {
     const isSummary = box.kind === "summary";
-    const st = scene.styles.get(box.id);
-    const m = scene.metrics.get(box.id);
+    const st = sc.styles.get(box.id);
+    const m = sc.metrics.get(box.id);
     if (!st || !m) return null;
-    const content = isSummary ? { text: scene.ranges.get(box.id)?.range.text ?? "" } : scene.topics.get(box.id)!;
-    const topic = isSummary ? null : scene.topics.get(box.id)!;
+    const content = isSummary ? { text: sc.ranges.get(box.id)?.range.text ?? "" } : sc.topics.get(box.id)!;
+    const topic = isSummary ? null : sc.topics.get(box.id)!;
+    if (!content) return null;
     const hasKids = !!topic?.children?.length;
     const canFold = hasKids && !(box.id === doc.root.id);
     const dropTarget = nodeDrag?.drop?.type === "child" && nodeDrag.drop.parentId === box.id;
@@ -547,7 +563,7 @@ export function Canvas({ doc, scene, selection, linkingFrom, readOnly, viewport,
         dropTarget={!ghost && dropTarget}
         fold={canFold && !ghost ? { collapsed: !!topic!.collapsed, count: topic!.collapsed ? countDescendants(topic!) : 0 } : undefined}
         ghost={ghost}
-        background={P.background}
+        background={sc.palette.background}
         imgBroken={!!img && imageBroken(img.src)}
         imgHandle={!!img && !ghost && !readOnly && selection.length === 1 && selection[0] === box.id}
       />
@@ -586,7 +602,37 @@ export function Canvas({ doc, scene, selection, linkingFrom, readOnly, viewport,
           {halos.length > 0 && <g className="wm-ui">{halos}</g>}
           {showBranches && <g>{edges}</g>}
           <g>{summaries}</g>
-          <g>{nodes.map((b) => (dragging.has(b.id) ? <g key={b.id} opacity={0.35}>{renderNode(b)}</g> : renderNode(b)))}</g>
+          {frame ? (
+            <g>
+              {frame.nodes.map((fn) => {
+                const el = renderNode(fn.box, false, sceneOf(fn.side));
+                if (fn.scale === 1 && fn.alpha === 1) return <g key={fn.side + fn.id}>{el}</g>;
+                const { x, y } = fn.origin;
+                return (
+                  <g key={fn.side + fn.id} opacity={fn.alpha} transform={`translate(${x},${y}) scale(${fn.scale}) translate(${-x},${-y})`}>
+                    {el}
+                  </g>
+                );
+              })}
+            </g>
+          ) : (
+            <g>{nodes.map((b) => (dragging.has(b.id) ? <g key={b.id} opacity={0.35}>{renderNode(b)}</g> : renderNode(b)))}</g>
+          )}
+          {frame && frame.glows.length > 0 && (
+            <g className="wm-ui" style={{ pointerEvents: "none" }}>
+              {frame.glows.map((gl) => {
+                const e = easeOutCubic(Math.min(1, gl.t));
+                const pad = 3 + 16 * e;
+                const color = scene.styles.get(gl.id)?.branchColor ?? SELECTION_COLOR;
+                const b = gl.box;
+                return (
+                  <g key={gl.id}>
+                    <rect x={b.x - pad} y={b.y - pad} width={b.w + pad * 2} height={b.h + pad * 2} rx={9 + pad} fill={withAlpha(color, 0.1 * (1 - e))} stroke={color} strokeWidth={2.4 * (1 - e) + 0.4} opacity={0.7 * (1 - e)} />
+                  </g>
+                );
+              })}
+            </g>
+          )}
           {showRelationships && <g>{rels}</g>}
           {nodeDrag && <g className="wm-ui">{nodes.filter((b) => dragging.has(b.id)).map((b) => renderNode(b, true))}</g>}
           {nodeDrag?.drop?.type === "sibling" && (

@@ -17,6 +17,12 @@ export function previewHost(): Host {
     emit({ type: "update", text: t });
   };
   window.__wmindText = () => text;
+  // 测试钩子:模拟 Agent 会话消息(见 src/core/agent.ts)
+  let agentSession: Extract<InMsg, { type: "agent" }>["session"] | null = null;
+  window.__wmindAgent = (m) => {
+    agentSession = m.session;
+    emit(m);
+  };
   const saved = new Set<string>();
   return {
     post(msg) {
@@ -43,6 +49,8 @@ export function previewHost(): Host {
           registerBlob(src, URL.createObjectURL(new Blob([bytes], { type: mime })));
           emit({ type: "imageSaved", reqId: msg.reqId, src });
         });
+      } else if (msg.type === "agentStop") {
+        if (agentSession) emit({ type: "agent", session: agentSession, stopped: true });
       } else if (msg.type === "openLink") {
         window.open(msg.target, "_blank");
       } else {

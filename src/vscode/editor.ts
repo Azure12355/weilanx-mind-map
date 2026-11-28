@@ -3,6 +3,8 @@ import * as fs from "fs";
 import * as path from "path";
 import { t } from "./i18n";
 import { newImagePath } from "../core/assets";
+import { idleLimit, type AgentSession } from "../core/agent";
+import { readSession, readStop, removeSessionFiles, sessionFile, stopFile, writeStop } from "../node/agentFiles";
 
 /** webview → 扩展 */
 type InMsg =
@@ -13,7 +15,8 @@ type InMsg =
   | { type: "openText" }
   | { type: "fullscreen" }
   | { type: "notify"; level: "info" | "warn" | "error"; message: string }
-  | { type: "saveImage"; reqId: string; data: string; ext: string };
+  | { type: "saveImage"; reqId: string; data: string; ext: string }
+  | { type: "agentStop" };
 
 /** 扩展 → webview 的快捷键命令 */
 export type HostCommand = "undo" | "redo" | "zoomIn" | "zoomOut" | "fit" | "export" | "find" | "replace";
@@ -46,6 +49,7 @@ export class MindMapController {
   /** 正在写入的全文 */
   private inflight: string | undefined;
   private writing = false;
+  private agent: AgentLink | undefined;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -83,6 +87,11 @@ export class MindMapController {
       null,
       subs
     );
+    if (document.uri.scheme === "file") {
+      this.agent = new AgentLink(document.uri.fsPath, (msg) => void this.panel.webview.postMessage(msg));
+      subs.push(this.agent);
+    }
+
     panel.onDidDispose(() => {
       if (MindMapController.active === this) MindMapController.active = undefined;
       subs.forEach((d) => d.dispose());
@@ -105,6 +114,10 @@ export class MindMapController {
           host: "vscode",
           baseUri: this.dirUri() ? this.panel.webview.asWebviewUri(this.dirUri()!).toString() + "/" : undefined,
         });
+        this.agent?.resend();
+        break;
+      case "agentStop":
+        this.agent?.stop();
         break;
       case "saveImage":
         void this.saveImage(m.reqId, m.data, m.ext);
@@ -245,5 +258,96 @@ export class MindMapController {
       return `${attr}="${uri}"`;
     });
     return html;
+  }
+}
+
+/**
+ * 盯住导图旁边的 Agent 会话文件(协议见 src/core/agent.ts),把会话状态转给画布:
+ * 会话开始 / 新步骤 → agent 消息;会话文件消失或空闲超时 → ended;画布点停止 → 写停止标记。
+ */
+class AgentLink implements vscode.Disposable {
+  private session: AgentSession | null = null;
+  private stopped = false;
+  private watcher: fs.FSWatcher | undefined;
+  private poll: ReturnType<typeof setInterval>;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private lastRaw = "";
+  private readonly names: Set<string>;
+
+  constructor(private readonly wmind: string, private readonly post: (msg: unknown) => void) {
+    this.names = new Set([path.basename(sessionFile(wmind)), path.basename(stopFile(wmind))]);
+    try {
+      this.watcher = fs.watch(path.dirname(wmind), (_e, name) => {
+        if (!name || this.names.has(name.toString())) this.schedule();
+      });
+      this.watcher.on("error", () => undefined);
+    } catch {
+      /* 目录不能监听时只靠轮询 */
+    }
+    // 轮询兜底(有的文件系统不发事件),同时检查空闲超时
+    this.poll = setInterval(() => this.check(), 1000);
+    this.check();
+  }
+
+  private schedule() {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.check(), 25);
+  }
+
+  private check() {
+    const s = readSession(this.wmind);
+    const raw = s ? JSON.stringify(s) : "";
+    if (s) {
+      const stop = readStop(this.wmind);
+      const stopped = !!stop && stop.sessionId === s.id;
+      if (this.session && this.session.id !== s.id) this.end(this.stopped ? "stopped" : "done");
+      // Agent 忘了 session end:空闲太久就当它结束了
+      if (Date.now() - s.updatedAt > idleLimit(s) || (stopped && Date.now() - (stop?.at ?? 0) > 60_000)) {
+        removeSessionFiles(this.wmind);
+        this.session = s;
+        this.stopped = stopped;
+        this.end(stopped ? "stopped" : "timeout");
+        return;
+      }
+      if (raw !== this.lastRaw || stopped !== this.stopped) {
+        this.lastRaw = raw;
+        this.session = s;
+        this.stopped = stopped;
+        this.post({ type: "agent", session: s, stopped });
+      }
+    } else if (this.session) {
+      this.end(this.stopped ? "stopped" : "done");
+    }
+  }
+
+  private end(reason: "done" | "stopped" | "timeout") {
+    if (!this.session) return;
+    this.post({ type: "agent", session: this.session, stopped: this.stopped, ended: reason });
+    this.session = null;
+    this.stopped = false;
+    this.lastRaw = "";
+  }
+
+  /** 画布重新加载后补发当前状态 */
+  resend() {
+    if (this.session) this.post({ type: "agent", session: this.session, stopped: this.stopped });
+  }
+
+  stop() {
+    const s = this.session ?? readSession(this.wmind);
+    if (!s) return;
+    try {
+      writeStop(this.wmind, { sessionId: s.id, at: Date.now() });
+    } catch (err) {
+      vscode.window.showErrorMessage((err as Error).message);
+      return;
+    }
+    this.check();
+  }
+
+  dispose() {
+    this.watcher?.close();
+    clearInterval(this.poll);
+    if (this.timer) clearTimeout(this.timer);
   }
 }
