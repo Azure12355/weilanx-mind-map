@@ -432,8 +432,26 @@ function TopicStyle({ a, scene, ids, focus }: { a: Actions; scene: Scene; ids: s
       </Section>
       {one && (
         <>
+          {first.image && (
+            <Section
+              title={t("image")}
+              action={
+                a.readOnly ? undefined : (
+                  <button className="wm-icon-btn" title={t("imageRemove")} onClick={() => a.apply((d) => ops.updateTopic(d, first.id, { image: undefined }))}>
+                    <Icon.trash />
+                  </button>
+                )
+              }
+            >
+              <div className="wm-note-summary">{first.image.src}</div>
+            </Section>
+          )}
           <Section title={t("note")}>
-            <Field multiline value={first.note ?? ""} placeholder={t("notePlaceholder")} focusKey={focus?.field === "note" ? focus.n : undefined} onCommit={(v) => a.apply((d) => ops.updateTopic(d, first.id, { note: v.trim() ? v : undefined }))} />
+            {first.note && <div className="wm-note-summary">{first.note}</div>}
+            <button className="wm-btn wm-btn-block" onClick={() => a.openNote(first.id)}>
+              <Icon.edit />
+              {t("editNote")}
+            </button>
           </Section>
           <Section
             title={t("link")}

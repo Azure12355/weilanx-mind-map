@@ -1,6 +1,8 @@
-// 节点内容排版:文字换行、标记、标签、备注 / 链接图标 → 节点尺寸
+// 节点内容排版:图片、文字换行、标记、标签、备注 / 链接图标 → 节点尺寸
 import type { ResolvedStyle } from "../../src/core/theme";
 import type { NodeSize } from "../../src/core/layout";
+import type { TopicImage } from "../../src/core/types";
+import { displaySize } from "./images";
 
 export interface Metrics extends NodeSize {
   lines: string[];
@@ -18,6 +20,14 @@ export interface Metrics extends NodeSize {
   labelsX: number;
   labelsY: number;
   labelWidths: number[];
+  /** 节点图片(在文字上方);没有图片时 imgW = imgH = 0 */
+  imgX: number;
+  imgY: number;
+  imgW: number;
+  imgH: number;
+  /** 有图片时:图片底边(相对节点顶部),编辑框从这里开始;bodyPad 是图片底边到文字的距离。没有图片时都为 0 */
+  bodyTop: number;
+  bodyPad: number;
 }
 
 export interface Content {
@@ -26,6 +36,7 @@ export interface Content {
   labels?: string[];
   note?: string;
   link?: string;
+  image?: TopicImage;
 }
 
 const MAX_TEXT_WIDTH = 260;
@@ -33,6 +44,7 @@ const ICON = 14;
 const GAP = 6;
 const LABEL_H = 18;
 const LABEL_FONT = 11;
+const IMG_GAP = 6;
 
 let ctx: CanvasRenderingContext2D | null = null;
 function c2d(): CanvasRenderingContext2D {
@@ -90,7 +102,7 @@ export function bumpFontEpoch(): void {
 }
 
 export function measure(owner: object, c: Content, s: ResolvedStyle, placeholder: string): Metrics {
-  const key = [fontEpoch, s.textAlign, c.text, s.fontSize, s.bold, s.italic, s.fontFamily, s.shape, s.padX, s.padY, s.borderWidth, (c.markers ?? []).length, (c.labels ?? []).join("\u0001"), !!c.note, !!c.link].join("|");
+  const key = [fontEpoch, s.textAlign, c.text, s.fontSize, s.bold, s.italic, s.fontFamily, s.shape, s.padX, s.padY, s.borderWidth, (c.markers ?? []).length, (c.labels ?? []).join("\u0001"), !!c.note, !!c.link, imgKey(c.image)].join("|");
   const hit = cache.get(owner);
   if (hit && hit.key === key) return hit.m;
   const m = compute(c, s, placeholder);
@@ -98,25 +110,36 @@ export function measure(owner: object, c: Content, s: ResolvedStyle, placeholder
   return m;
 }
 
+function imgKey(img: TopicImage | undefined): string {
+  if (!img) return "";
+  const d = displaySize(img);
+  return `${d.w}x${d.h}`;
+}
+
 function compute(c: Content, s: ResolvedStyle, placeholder: string): Metrics {
   const font = fontOf(s);
   const lineHeight = Math.round(s.fontSize * 1.4);
   const maxW = s.kind === "root" ? MAX_TEXT_WIDTH * 1.3 : MAX_TEXT_WIDTH;
-  const lines = wrap(font, c.text || placeholder, maxW);
-  const textW = Math.max(s.fontSize, ...lines.map((l) => textWidth(font, l)));
+  const img = c.image ? displaySize(c.image) : null;
+  // 只有图片没有文字时不显示占位文字
+  const lines = img && !c.text ? [] : wrap(font, c.text || placeholder, maxW);
+  const textW = lines.length ? Math.max(s.fontSize, ...lines.map((l) => textWidth(font, l))) : 0;
   const textH = lines.length * lineHeight;
   const markerSize = Math.round(Math.max(16, Math.min(22, s.fontSize * 1.15)));
   const nMarkers = c.markers?.length ?? 0;
   const markersW = nMarkers ? nMarkers * markerSize + (nMarkers - 1) * 3 + GAP : 0;
   const nIcons = (c.note ? 1 : 0) + (c.link ? 1 : 0);
   const iconsW = nIcons ? GAP + nIcons * ICON + (nIcons - 1) * 4 : 0;
-  const rowH = Math.max(textH, nMarkers ? markerSize : 0);
+  const rowH = Math.max(textH, nMarkers ? markerSize : 0, nIcons ? ICON : 0);
   const labelFont = `500 ${LABEL_FONT}px ${s.fontFamily}`;
   const labelWidths = (c.labels ?? []).map((l) => Math.ceil(textWidth(labelFont, l)) + 12);
   const labelsW = labelWidths.reduce((a, b) => a + b, 0) + Math.max(0, labelWidths.length - 1) * 4;
-  const rowW = markersW + textW + iconsW;
-  const contentW = Math.max(rowW, labelsW);
-  const contentH = rowH + (labelWidths.length ? 5 + LABEL_H : 0);
+  const rowW = markersW + textW + (textW ? iconsW : Math.max(0, iconsW - GAP));
+  const imgW = img?.w ?? 0;
+  const imgH = img?.h ?? 0;
+  const imgArea = img ? imgH + (rowH || labelWidths.length ? IMG_GAP : 0) : 0;
+  const contentW = Math.max(rowW, labelsW, imgW);
+  const contentH = imgArea + rowH + (labelWidths.length ? (rowH ? 5 : 0) + LABEL_H : 0);
 
   let padX = s.padX;
   let padY = s.padY;
@@ -138,7 +161,7 @@ function compute(c: Content, s: ResolvedStyle, placeholder: string): Metrics {
   // 对齐:标记 + 文字 + 图标这一行、标签行在内容区里靠左 / 居中 / 靠右
   const place = (inner: number) => padX + (s.textAlign === "left" ? 0 : s.textAlign === "right" ? contentW - inner : (contentW - inner) / 2);
   const rowX = place(rowW);
-  const rowY = padY;
+  const rowY = padY + imgArea;
   return {
     w,
     h,
@@ -152,11 +175,17 @@ function compute(c: Content, s: ResolvedStyle, placeholder: string): Metrics {
     markerSize,
     markersX: rowX,
     markersY: rowY + (rowH - markerSize) / 2,
-    iconsX: rowX + markersW + textW + GAP,
+    iconsX: rowX + markersW + textW + (textW ? GAP : 0),
     iconsY: rowY + (rowH - ICON) / 2,
     labelsX: place(labelsW),
-    labelsY: rowY + rowH + 5,
+    labelsY: rowY + rowH + (rowH ? 5 : 0),
     labelWidths,
+    imgX: place(imgW),
+    imgY: padY,
+    imgW,
+    imgH,
+    bodyTop: img ? padY + imgH : 0,
+    bodyPad: img ? imgArea - imgH : 0,
   };
 }
 

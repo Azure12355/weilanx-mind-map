@@ -1,6 +1,8 @@
 // 浏览器预览宿主:用 localStorage 模拟文件,并暴露测试钩子模拟外部修改
 import type { Host, InMsg } from "./host";
 import { SAMPLE } from "./sample";
+import { registerBlob } from "./images";
+import { newImagePath } from "../../src/core/assets";
 
 const STORE_KEY = "wmind-preview";
 
@@ -15,6 +17,7 @@ export function previewHost(): Host {
     emit({ type: "update", text: t });
   };
   window.__wmindText = () => text;
+  const saved = new Set<string>();
   return {
     post(msg) {
       if (msg.type === "ready") {
@@ -29,6 +32,17 @@ export function previewHost(): Host {
         a.href = msg.encoding === "base64" ? `data:${mime};base64,${msg.data}` : URL.createObjectURL(new Blob([msg.data], { type: mime }));
         a.download = msg.defaultName;
         a.click();
+      } else if (msg.type === "saveImage") {
+        // 预览模式没有文件系统:图片转成 blob URL 记在内存里
+        const mime = msg.ext === "jpg" ? "image/jpeg" : `image/${msg.ext}`;
+        const bin = atob(msg.data);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        void newImagePath("preview", msg.ext, (rel) => saved.has(rel)).then((src) => {
+          saved.add(src);
+          registerBlob(src, URL.createObjectURL(new Blob([bytes], { type: mime })));
+          emit({ type: "imageSaved", reqId: msg.reqId, src });
+        });
       } else if (msg.type === "openLink") {
         window.open(msg.target, "_blank");
       } else {

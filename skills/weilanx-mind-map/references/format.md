@@ -28,13 +28,14 @@ UTF-8 JSON, 2-space indentation, one trailing newline. JSON Schema: `schema/wmin
 | `style` | Style | only keys that differ from the theme |
 | `markers` | string[] | marker ids, at most one per category |
 | `labels` | string[] | short tags shown under the text |
-| `note` | string | Markdown note |
+| `note` | string | Markdown note. Images are written as `![](<name>.assets/xxx.png)`, relative to the `.wmind` file |
 | `link` | string | `http(s)://…` or a path relative to the `.wmind` file |
+| `image` | `{src, width?, height?}` | picture shown above the text. `src` is relative to the `.wmind` file (pasted images go to `<name>.assets/`); `width` / `height` are the display size in px (default: original size, at most 240 wide) |
 | `summaries` | Range[] | summaries over a run of this topic's children |
 | `boundaries` | Range[] | boundaries around a run of this topic's children |
 | `children` | Topic[] | |
 
-Key order the plugin writes: `id, text, collapsed, structure, position, style, markers, labels, note, link, summaries, boundaries, children`.
+Key order the plugin writes: `id, text, collapsed, structure, position, style, markers, labels, note, link, image, summaries, boundaries, children`.
 
 ## Range (summary / boundary)
 
@@ -94,6 +95,7 @@ Adding a marker replaces any marker of the same category on that topic.
 | `## 标题` | main branch. `###` and deeper go one level further down each |
 | `- item` (2-space indent per level) | child topics under the latest heading |
 | `> text` / plain paragraph | note of the topic above |
+| `![](path)` on its own line right after a topic | topic image |
 | `` `#tag` `` at line end | label |
 | `[text](url)` | link |
 | `[ ] ` / `[x] ` | `task-0` / `task-100` marker |

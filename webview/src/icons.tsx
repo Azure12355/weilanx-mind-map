@@ -101,6 +101,91 @@ export const Icon = {
       <path d="M11.5 1V1.6M15 4.5H14.4M13.9 2.1L13.5 2.5M13.9 6.9L13.5 6.5" />
     </svg>
   ),
+  fullscreen: () => (
+    <svg {...P}>
+      <path d="M2 6V2H6M10 2H14V6M14 10V14H10M6 14H2V10" />
+    </svg>
+  ),
+  exitFullscreen: () => (
+    <svg {...P}>
+      <path d="M6 2V6H2M14 6H10V2M10 14V10H14M2 10H6V14" />
+    </svg>
+  ),
+  // ---------- Markdown 工具栏 ----------
+  bold: () => (
+    <svg {...P} strokeWidth={1.8}>
+      <path d="M4.5 2.5H9a2.75 2.75 0 0 1 0 5.5H4.5ZM4.5 8H9.8a2.75 2.75 0 0 1 0 5.5H4.5Z" />
+    </svg>
+  ),
+  italic: () => (
+    <svg {...P}>
+      <path d="M7 2.5H12M4 13.5H9M9.5 2.5L6.5 13.5" />
+    </svg>
+  ),
+  strike: () => (
+    <svg {...P}>
+      <path d="M2.5 8H13.5M11 4.2C10.4 3 9.3 2.5 8 2.5C6.2 2.5 5 3.5 5 4.8C5 5.9 5.8 6.6 7 7M5 11.6C5.6 12.9 6.8 13.5 8.2 13.5C10 13.5 11.2 12.5 11.2 11.1C11.2 10.4 10.9 9.8 10.4 9.4" />
+    </svg>
+  ),
+  heading: () => (
+    <svg {...P}>
+      <path d="M3 2.5V13.5M10 2.5V13.5M3 8H10M12.5 9.5L14 8.5V13.5" />
+    </svg>
+  ),
+  ul: () => (
+    <svg {...P}>
+      <path d="M6 4H14M6 8H14M6 12H14" />
+      <circle cx="2.6" cy="4" r="0.6" fill="currentColor" />
+      <circle cx="2.6" cy="8" r="0.6" fill="currentColor" />
+      <circle cx="2.6" cy="12" r="0.6" fill="currentColor" />
+    </svg>
+  ),
+  ol: () => (
+    <svg {...P}>
+      <path d="M6.5 4H14M6.5 8H14M6.5 12H14M2 2.8L3 2.3V5.5M1.8 9.6C2 9 3.8 9 3.8 10C3.8 10.8 1.8 11.4 1.8 12.8H3.9" strokeWidth={1.2} />
+    </svg>
+  ),
+  task: () => (
+    <svg {...P}>
+      <rect x="1.5" y="2" width="5" height="5" rx="1" />
+      <path d="M2.6 4.6L3.7 5.6L5.6 3.4M9 4.5H14.5M9 11.5H14.5" />
+      <rect x="1.5" y="9" width="5" height="5" rx="1" />
+    </svg>
+  ),
+  quote: () => (
+    <svg {...P}>
+      <path d="M3 3V13M6.5 5H13.5M6.5 8H13.5M6.5 11H11" />
+    </svg>
+  ),
+  code: () => (
+    <svg {...P}>
+      <path d="M5.5 4.5L2 8L5.5 11.5M10.5 4.5L14 8L10.5 11.5" />
+    </svg>
+  ),
+  codeBlock: () => (
+    <svg {...P}>
+      <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
+      <path d="M6 6.2L4.2 8L6 9.8M10 6.2L11.8 8L10 9.8" />
+    </svg>
+  ),
+  image: () => (
+    <svg {...P}>
+      <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
+      <circle cx="5.5" cy="6" r="1.2" />
+      <path d="M2 12L6.5 8.5L9 10.5L11 9L14.5 12" />
+    </svg>
+  ),
+  edit: () => (
+    <svg {...P}>
+      <path d="M10.5 2.5L13.5 5.5L5.5 13.5H2.5V10.5Z M9 4L12 7" />
+    </svg>
+  ),
+  preview: () => (
+    <svg {...P}>
+      <path d="M1.5 8C3 5 5.3 3.5 8 3.5S13 5 14.5 8C13 11 10.7 12.5 8 12.5S3 11 1.5 8Z" />
+      <circle cx="8" cy="8" r="2" />
+    </svg>
+  ),
   panel: () => (
     <svg {...P}>
       <rect x="1.5" y="2.5" width="13" height="11" rx="2" />

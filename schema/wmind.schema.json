@@ -212,6 +212,28 @@
           "type": "string",
           "description": "http(s) 链接或相对路径"
         },
+        "image": {
+          "type": "object",
+          "description": "节点图片,显示在文字上方",
+          "required": ["src"],
+          "properties": {
+            "src": {
+              "type": "string",
+              "minLength": 1,
+              "description": "相对 .wmind 所在目录的路径,如 产品规划.assets/img-20261011-084621.png"
+            },
+            "width": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "显示宽度(px),不写时按原图,最宽 240"
+            },
+            "height": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "显示高度(px)"
+            }
+          }
+        },
         "summaries": {
           "type": "array",
           "items": {

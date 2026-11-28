@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { MindDoc } from "../../src/core/types";
 import { findText } from "../../src/core/query";
 import { Icon } from "./icons";
+import { stopKey } from "./host";
 import { t } from "./i18n";
 
 export type SearchMode = "find" | "replace";
@@ -85,7 +86,7 @@ export function SearchBar({ doc, readOnly, mode, focusN, setMode, onClose, onJum
   };
 
   const keys = (e: React.KeyboardEvent, field: "find" | "replace") => {
-    e.stopPropagation();
+    stopKey(e);
     if (e.nativeEvent.isComposing) return;
     const mod = e.metaKey || e.ctrlKey;
     if (e.key === "Escape") {

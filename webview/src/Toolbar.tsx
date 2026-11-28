@@ -55,7 +55,7 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 
 const STRUCTS: Structure[] = ["map", "logic", "org", "tree"];
 
-export function Toolbar({ actions: a, view, setView, panel, togglePanel, laser, toggleLaser, prefs, setPrefs, openSearch }: { openSearch: () => void; actions: Actions; view: "map" | "outline"; setView: (v: "map" | "outline") => void; panel: boolean; togglePanel: () => void; laser: boolean; toggleLaser: () => void; prefs: ViewPrefs; setPrefs: (p: Partial<ViewPrefs>) => void }) {
+export function Toolbar({ actions: a, view, setView, panel, togglePanel, laser, toggleLaser, prefs, setPrefs, openSearch, fullscreen, toggleFullscreen }: { openSearch: () => void; fullscreen: boolean; toggleFullscreen: () => void; actions: Actions; view: "map" | "outline"; setView: (v: "map" | "outline") => void; panel: boolean; togglePanel: () => void; laser: boolean; toggleLaser: () => void; prefs: ViewPrefs; setPrefs: (p: Partial<ViewPrefs>) => void }) {
   const topics = a.selection.filter((id) => !!getTopic(a.doc, id));
   const one = topics.length === 1;
   const ro = a.readOnly;
@@ -161,6 +161,7 @@ export function Toolbar({ actions: a, view, setView, panel, togglePanel, laser, 
           </button>
         </div>
         <Btn icon={<Icon.panel />} onClick={togglePanel} active={panel} title={t("format")} />
+        <Btn icon={fullscreen ? <Icon.exitFullscreen /> : <Icon.fullscreen />} onClick={toggleFullscreen} active={fullscreen} title={t(fullscreen ? "exitFullscreen" : "fullscreen")} />
       </div>
     </div>
   );

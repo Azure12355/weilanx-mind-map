@@ -265,6 +265,25 @@ function normalizeTopic(raw, st) {
       st.changed = true;
     }
   }
+  if (raw.image !== void 0) {
+    const img = raw.image;
+    if (typeof img === "string" && img) {
+      t.image = { src: img };
+      st.changed = true;
+    } else if (!isObj(img) || typeof img.src !== "string" || !img.src) {
+      delete t.image;
+      st.changed = true;
+    } else {
+      const out = { ...img };
+      for (const k of ["width", "height"]) {
+        if (out[k] !== void 0 && !(typeof out[k] === "number" && out[k] > 0)) {
+          delete out[k];
+          st.changed = true;
+        }
+      }
+      t.image = out;
+    }
+  }
   if (raw.style !== void 0 && !isObj(raw.style)) {
     delete t.style;
     st.changed = true;
@@ -344,6 +363,14 @@ function validate(doc) {
     for (const m of t.markers ?? []) {
       if (!markerDef(m)) issues.push({ level: "warn", message: `\u8282\u70B9\u300C${short(t.text)}\u300D\u6709\u672A\u77E5\u6807\u8BB0\u300C${m}\u300D`, id: t.id });
     }
+    if (t.image !== void 0) {
+      const img = t.image;
+      if (!isObj(img) || typeof img.src !== "string" || !img.src) {
+        issues.push({ level: "warn", message: `\u8282\u70B9\u300C${short(t.text)}\u300D\u7684\u56FE\u7247\u7F3A\u5C11 src,\u6682\u4E0D\u663E\u793A`, id: t.id });
+      } else if ([img.width, img.height].some((n) => n !== void 0 && !(typeof n === "number" && n > 0))) {
+        issues.push({ level: "warn", message: `\u8282\u70B9\u300C${short(t.text)}\u300D\u7684\u56FE\u7247\u5BBD\u9AD8\u5FC5\u987B\u662F\u6B63\u6570`, id: t.id });
+      }
+    }
     if (t.structure !== void 0 && !STRUCTURES.includes(t.structure)) {
       issues.push({ level: "warn", message: `\u8282\u70B9\u300C${short(t.text)}\u300D\u7684\u7ED3\u6784\u300C${String(t.structure)}\u300D\u672A\u77E5,\u5DF2\u5FFD\u7565`, id: t.id });
     }
@@ -375,7 +402,8 @@ function short(s) {
   return one2.length > 20 ? one2.slice(0, 20) + "\u2026" : one2;
 }
 var DOC_KEYS = ["$schema", "version", "theme", "look", "fillStyle", "structure", "root", "relationships", "floating"];
-var TOPIC_KEYS = ["id", "text", "collapsed", "structure", "position", "style", "markers", "labels", "note", "link", "summaries", "boundaries", "children"];
+var TOPIC_KEYS = ["id", "text", "collapsed", "structure", "position", "style", "markers", "labels", "note", "link", "image", "summaries", "boundaries", "children"];
+var IMAGE_KEYS = ["src", "width", "height"];
 var REF_KEYS = ["id", "from", "to", "text", "controls", "style"];
 var STYLE_KEYS = ["shape", "fill", "border", "borderWidth", "textColor", "fontSize", "bold", "italic", "strike", "lineColor", "lineWidth", "lineStyle", "fillStyle", "textAlign"];
 function isEmpty(v) {
@@ -418,6 +446,8 @@ function serTopic(t) {
         return v === "" ? void 0 : isEmpty(v) ? void 0 : v;
       case "style":
         return serStyle(v);
+      case "image":
+        return isObj(v) && typeof v.src === "string" && v.src ? ordered(v, IMAGE_KEYS, (_k, x) => x === void 0 || x === null ? void 0 : x) : void 0;
       case "summaries":
       case "boundaries":
         return isEmpty(v) ? void 0 : v.map((r) => serRef(r));
@@ -871,17 +901,23 @@ function inline(t) {
 function quote(note, indent) {
   return note.split("\n").map((l) => `${indent}> ${l}`.trimEnd());
 }
+function image(t) {
+  return `![](${t.image.src.replace(/ /g, "%20")})`;
+}
 function toMarkdown(doc) {
   const out = [];
   const root = doc.root;
   out.push(`# ${inline(root)}`, "");
+  if (root.image) out.push(image(root), "");
   if (root.note) out.push(...quote(root.note, ""), "");
   for (const main2 of root.children ?? []) {
     out.push(`## ${inline(main2)}`, "");
+    if (main2.image) out.push(image(main2), "");
     if (main2.note) out.push(...quote(main2.note, ""), "");
     const visit = (t, depth) => {
       const pad = "  ".repeat(depth);
       out.push(`${pad}- ${inline(t)}`);
+      if (t.image) out.push(pad + "  " + image(t));
       if (t.note) out.push(...quote(t.note, pad + "  "));
       for (const c of t.children ?? []) visit(c, depth + 1);
     };
@@ -926,6 +962,7 @@ function fromMarkdown(md, fallbackTitle = "\u4E2D\u5FC3\u4E3B\u9898") {
   const stack = [];
   let headingLevel = 1;
   let last = null;
+  let fresh = null;
   let inFence = false;
   const listIndents = [];
   const ensureRoot = () => {
@@ -942,6 +979,7 @@ function fromMarkdown(md, fallbackTitle = "\u4E2D\u5FC3\u4E3B\u9898") {
     (parent.children ??= []).push(t);
     stack.push({ level, topic: t });
     last = t;
+    fresh = t;
   };
   const addNote = (line) => {
     const target = last ?? ensureRoot();
@@ -949,6 +987,19 @@ function fromMarkdown(md, fallbackTitle = "\u4E2D\u5FC3\u4E3B\u9898") {
 ${line}`;
   };
   for (const line of lines) {
+    if (!inFence && !line.trim()) continue;
+    const img = inFence ? null : /^\s*!\[[^\]]*\]\(([^)\s]+)\)\s*$/.exec(line);
+    if (img && fresh) {
+      let src = img[1];
+      try {
+        src = decodeURI(src);
+      } catch {
+      }
+      fresh.image = { src };
+      fresh = null;
+      continue;
+    }
+    fresh = null;
     if (/^\s*```/.test(line)) {
       inFence = !inFence;
       if (last) addNote(line);
@@ -968,6 +1019,7 @@ ${line}`;
         stack.push({ level: 1, topic: root });
         headingLevel = 1;
         last = root;
+        fresh = root;
         continue;
       }
       const level = Math.max(2, n);
@@ -1277,6 +1329,7 @@ function jsonTree(t) {
   if (t.labels) o.labels = t.labels;
   if (t.note) o.note = t.note;
   if (t.link) o.link = t.link;
+  if (t.image) o.image = t.image.src;
   if (t.children?.length) o.children = t.children.map(jsonTree);
   return o;
 }

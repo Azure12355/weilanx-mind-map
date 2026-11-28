@@ -57,6 +57,17 @@ export interface Range {
   [key: string]: unknown;
 }
 
+/** 节点图片:src 为相对 .wmind 所在目录的路径;width / height 为节点上的显示尺寸 */
+export interface TopicImage {
+  src: string;
+  width?: number;
+  height?: number;
+  [key: string]: unknown;
+}
+
+/** 节点图片默认最大显示宽度 */
+export const IMAGE_MAX_WIDTH = 240;
+
 export interface Topic {
   id: string;
   text: string;
@@ -69,6 +80,7 @@ export interface Topic {
   labels?: string[];
   note?: string;
   link?: string;
+  image?: TopicImage;
   summaries?: Range[];
   boundaries?: Range[];
   children?: Topic[];

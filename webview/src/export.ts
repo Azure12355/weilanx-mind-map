@@ -1,10 +1,11 @@
 // 导出 SVG / PNG:克隆画布上的图形,去掉选中框、折叠按钮等界面元素
 const PAD = 40;
 
-export function buildSvg(world: SVGGElement, background: string, fontCss = ""): { svg: string; w: number; h: number } {
+export async function buildSvg(world: SVGGElement, background: string, fontCss = ""): Promise<{ svg: string; w: number; h: number }> {
   const bb = world.getBBox();
   const clone = world.cloneNode(true) as SVGGElement;
   clone.querySelectorAll(".wm-ui, .wm-ghost").forEach((el) => el.remove());
+  await inlineImages(clone);
   clone.setAttribute("transform", `translate(${PAD - bb.x},${PAD - bb.y})`);
   const w = Math.ceil(bb.width + PAD * 2);
   const h = Math.ceil(bb.height + PAD * 2);
@@ -15,6 +16,40 @@ export function buildSvg(world: SVGGElement, background: string, fontCss = ""): 
     new XMLSerializer().serializeToString(clone) +
     `</svg>`;
   return { svg, w, h };
+}
+
+/** 节点图片换成 data URL:导出的 SVG 脱离了 webview,相对地址和 blob 地址都失效,画到 canvas 上也会被拦 */
+async function inlineImages(root: Element): Promise<void> {
+  const cache = new Map<string, Promise<string | null>>();
+  const toData = (url: string) => {
+    let p = cache.get(url);
+    if (!p) {
+      p = fetch(url)
+        .then((r) => (r.ok ? r.blob() : null))
+        .then(
+          (b) =>
+            b &&
+            new Promise<string>((resolve, reject) => {
+              const fr = new FileReader();
+              fr.onload = () => resolve(fr.result as string);
+              fr.onerror = () => reject(fr.error);
+              fr.readAsDataURL(b);
+            })
+        )
+        .catch(() => null);
+      cache.set(url, p);
+    }
+    return p;
+  };
+  await Promise.all(
+    Array.from(root.querySelectorAll("image")).map(async (el) => {
+      const href = el.getAttribute("href") ?? el.getAttributeNS("http://www.w3.org/1999/xlink", "href");
+      if (!href || href.startsWith("data:")) return;
+      const data = await toData(href);
+      if (data) el.setAttribute("href", data);
+      else el.remove();
+    })
+  );
 }
 
 export async function svgToPngBase64(svg: string, w: number, h: number, scale = 2): Promise<string> {

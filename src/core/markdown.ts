@@ -1,6 +1,6 @@
 // Markdown 大纲 ⇄ 文档
 // 中心主题 = # 标题;一级分支 = ## 标题;更深层 = - 列表(2 空格缩进);
-// 备注 = 节点下方的 > 引用块;标签 = 行尾 `#标签`;链接 = [文字](地址);任务完成度 0 / 100 = [ ] / [x]
+// 节点图片 = 节点下方单独一行的 ![](路径);备注 = 节点下方的 > 引用块;标签 = 行尾 `#标签`;链接 = [文字](地址);任务完成度 0 / 100 = [ ] / [x]
 import { genId } from "./id";
 import { FORMAT_VERSION, MindDoc, Topic } from "./types";
 
@@ -19,17 +19,24 @@ function quote(note: string, indent: string): string[] {
   return note.split("\n").map((l) => `${indent}> ${l}`.trimEnd());
 }
 
+function image(t: Topic): string {
+  return `![](${t.image!.src.replace(/ /g, "%20")})`;
+}
+
 export function toMarkdown(doc: MindDoc): string {
   const out: string[] = [];
   const root = doc.root;
   out.push(`# ${inline(root)}`, "");
+  if (root.image) out.push(image(root), "");
   if (root.note) out.push(...quote(root.note, ""), "");
   for (const main of root.children ?? []) {
     out.push(`## ${inline(main)}`, "");
+    if (main.image) out.push(image(main), "");
     if (main.note) out.push(...quote(main.note, ""), "");
     const visit = (t: Topic, depth: number) => {
       const pad = "  ".repeat(depth);
       out.push(`${pad}- ${inline(t)}`);
+      if (t.image) out.push(pad + "  " + image(t));
       if (t.note) out.push(...quote(t.note, pad + "  "));
       for (const c of t.children ?? []) visit(c, depth + 1);
     };
@@ -101,6 +108,8 @@ export function fromMarkdown(md: string, fallbackTitle = "中心主题"): MindDo
   const stack: { level: number; topic: Topic }[] = [];
   let headingLevel = 1;
   let last: Topic | null = null;
+  /** 刚建好、后面还没跟任何内容的节点:紧跟的单独一行图片算它的节点图片 */
+  let fresh: Topic | null = null;
   let inFence = false;
   const listIndents: number[] = [];
 
@@ -118,6 +127,7 @@ export function fromMarkdown(md: string, fallbackTitle = "中心主题"): MindDo
     (parent.children ??= []).push(t);
     stack.push({ level, topic: t });
     last = t;
+    fresh = t;
   };
   const addNote = (line: string) => {
     const target: Topic = last ?? ensureRoot();
@@ -125,6 +135,21 @@ export function fromMarkdown(md: string, fallbackTitle = "中心主题"): MindDo
   };
 
   for (const line of lines) {
+    // 空行不打断「节点 → 节点图片」的紧邻关系
+    if (!inFence && !line.trim()) continue;
+    const img = inFence ? null : /^\s*!\[[^\]]*\]\(([^)\s]+)\)\s*$/.exec(line);
+    if (img && fresh) {
+      let src = img[1];
+      try {
+        src = decodeURI(src);
+      } catch {
+        // 保留原样
+      }
+      fresh.image = { src };
+      fresh = null;
+      continue;
+    }
+    fresh = null;
     if (/^\s*```/.test(line)) {
       inFence = !inFence;
       if (last) addNote(line);
@@ -144,6 +169,7 @@ export function fromMarkdown(md: string, fallbackTitle = "中心主题"): MindDo
         stack.push({ level: 1, topic: root });
         headingLevel = 1;
         last = root;
+        fresh = root;
         continue;
       }
       const level = Math.max(2, n);

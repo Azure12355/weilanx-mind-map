@@ -329,7 +329,7 @@
   color: #fff;
   font-size: 12px;
   pointer-events: none;
-  z-index: 20;
+  z-index: 40;
 }
 .wm-issues {
   position: absolute;
@@ -995,3 +995,666 @@ textarea.wm-input {
   line-height: 1.5;
   color: var(--wm-muted);
 }
+.wm-app:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  background: var(--wm-bg);
+}
+
+/* ---------- 备注弹窗 ---------- */
+.wm-note {
+  position: absolute;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--wm-border);
+  border-radius: 10px;
+  background: var(--wm-pop);
+  box-shadow: var(--wm-shadow);
+  overflow: hidden;
+  cursor: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.wm-note-expanded {
+  inset: 0;
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+}
+.wm-note-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 6px 6px 12px;
+  border-bottom: 1px solid var(--wm-border);
+  flex-shrink: 0;
+}
+.wm-note-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--wm-muted);
+}
+.wm-note-actions {
+  display: inline-flex;
+  gap: 2px;
+}
+.wm-note-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--wm-border);
+  flex-shrink: 0;
+}
+.wm-note-tools .wm-icon-btn {
+  width: 26px;
+  height: 26px;
+}
+.wm-note-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+/* 模式切换:锁定 / 编辑 / 源码(和 weilanx-markdown 一致) */
+.wm-note-modes {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: auto;
+  margin-right: 6px;
+  padding-right: 6px;
+  border-right: 1px solid var(--wm-border);
+}
+.wm-note-modes button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 26px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--wm-muted);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.wm-note-modes button:hover {
+  background: var(--wm-hover);
+  color: var(--wm-fg);
+}
+.wm-note-modes button.on {
+  background: var(--wm-mode-on, #f0883e);
+  color: #fff;
+}
+.wm-note[data-mode="live"] {
+  --wm-mode-on: var(--vscode-textLink-foreground, #2f6feb);
+}
+.wm-note[data-mode="source"] {
+  --wm-mode-on: #8957e5;
+}
+/* 弹窗里标题小一号,放大后恢复正文排版 */
+.wm-note:not(.wm-note-expanded) .wmd-h1 {
+  font-size: 1.55em;
+  padding-top: 0.5em;
+}
+.wm-note:not(.wm-note-expanded) .wmd-h2 {
+  font-size: 1.3em;
+  padding-top: 0.6em;
+}
+.wm-note:not(.wm-note-expanded) .wmd-h3 {
+  font-size: 1.12em;
+  padding-top: 0.5em;
+}
+.wm-note:not(.wm-note-expanded) .wmd-image img {
+  max-height: 260px;
+}
+
+/* 格式面板里的备注摘要 */
+.wm-note-summary {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-bottom: 6px;
+  color: var(--wm-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ---------- 备注编辑器:实时预览样式,移植自 weilanx-markdown ---------- */
+.wm-note {
+  --md-font-size: 14px;
+  --md-font: var(--wm-font);
+  --md-heading-font: var(--md-font);
+  --md-code-font: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+  --md-line-height: 1.7;
+  --md-max-width: none;
+  --md-blank: 0.7em;
+  --md-pad: 12px 16px 40px;
+  --bg: var(--wm-pop);
+  --fg: var(--wm-fg);
+  --heading: var(--fg);
+  --text: color-mix(in srgb, var(--fg) 93%, var(--bg));
+  --muted: color-mix(in srgb, var(--fg) 58%, var(--bg));
+  --faint: color-mix(in srgb, var(--fg) 34%, var(--bg));
+  --accent: var(--vscode-textLink-foreground, #2f6feb);
+  --accent-soft: color-mix(in srgb, var(--accent) 10%, var(--bg));
+  --link: var(--accent);
+  --code-ink: #c2410c;
+  --code-ink-bg: color-mix(in srgb, var(--code-ink) 8%, var(--bg));
+  --hair: color-mix(in srgb, var(--fg) 10%, var(--bg));
+  --line: color-mix(in srgb, var(--fg) 16%, var(--bg));
+  --surface: color-mix(in srgb, var(--fg) 3.5%, var(--bg));
+  --surface-2: color-mix(in srgb, var(--fg) 6%, var(--bg));
+  --sel: var(--vscode-editor-selectionBackground, rgba(47, 123, 255, 0.22));
+  --cursor: var(--vscode-editorCursor-foreground, var(--accent));
+  --ui-font: var(--wm-font);
+  --radius: 8px;
+}
+.wm-dark .wm-note {
+  --code-ink: #f0a07a;
+  --text: color-mix(in srgb, var(--fg) 95%, var(--bg));
+}
+.wm-note-expanded {
+  --md-font-size: 15px;
+  --md-line-height: 1.75;
+  --md-max-width: 820px;
+  --md-pad: 32px 40px 40vh;
+}
+.wm-note .wmd-h {
+  font-family: var(--md-heading-font);
+  font-weight: 700;
+  color: var(--heading);
+  line-height: 1.35;
+  letter-spacing: -0.012em;
+}
+.wm-note .wmd-h1 {
+  font-size: 2.05em;
+  font-weight: 800;
+  letter-spacing: -0.022em;
+  padding-top: 0.75em;
+  padding-bottom: 0.2em;
+}
+.wm-note .wmd-h2 {
+  font-size: 1.55em;
+  padding-top: 1.05em;
+  padding-bottom: 0.32em;
+  border-bottom: 1px solid var(--hair);
+}
+.wm-note .wmd-h3 {
+  font-size: 1.27em;
+  padding-top: 0.95em;
+  padding-bottom: 0.1em;
+}
+.wm-note .wmd-h4 {
+  font-size: 1.1em;
+  padding-top: 0.8em;
+}
+.wm-note .wmd-h5 {
+  font-size: 1em;
+  padding-top: 0.7em;
+}
+.wm-note .wmd-h6 {
+  font-size: 0.92em;
+  padding-top: 0.7em;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+/* 编辑标题时露出的 # 用强调色淡显 */
+.wm-note .wmd-h .tok-meta,
+.wm-note .wmd-h .tok-processingInstruction {
+  color: color-mix(in srgb, var(--accent) 55%, var(--bg));
+  font-weight: 600;
+}
+.wm-note .wmd-collapsed {
+  height: 0.4em;
+  overflow: hidden;
+  line-height: 0.4em;
+}
+
+/* ---------- 行内 ---------- */
+/* 加粗:中文字体(苹方)最粗只到 Semibold,再加一点描边让加粗和正文拉开差距 */
+.wm-note .tok-strong,
+.wm-note .tok-strong * {
+  font-weight: 700;
+  color: var(--heading);
+  -webkit-text-stroke: 0.25px currentColor;
+}
+.wm-note .tok-emphasis {
+  font-style: italic;
+}
+.wm-note .wmd-strike,
+.wm-note .tok-strikethrough {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--fg) 45%, transparent);
+  color: var(--muted);
+}
+.wm-note .tok-meta,
+.wm-note .tok-processingInstruction {
+  color: var(--faint);
+}
+.wm-note .wmd-inline-code {
+  font-family: var(--md-code-font);
+  font-size: 0.86em;
+  padding: 0.14em 0.42em;
+  margin: 0 0.06em;
+  border-radius: 6px;
+  color: var(--code-ink);
+  background: var(--code-ink-bg);
+  border: 1px solid color-mix(in srgb, var(--code-ink) 14%, transparent);
+}
+.wm-note .wmd-inline-code .tok-meta {
+  color: color-mix(in srgb, var(--code-ink) 50%, var(--bg));
+}
+.wm-note .wmd-link {
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, var(--link) 35%, transparent);
+  text-underline-offset: 3px;
+  cursor: text;
+  transition: text-decoration-color 0.12s;
+}
+.wm-note .wmd-link:hover {
+  text-decoration-color: var(--link);
+}
+.wm-note .wmd-link-src,
+.wm-note .tok-url,
+.wm-note .tok-link {
+  color: var(--link);
+}
+.wm-note .wmd-html {
+  color: var(--faint);
+}
+
+/* ---------- 段落间距 ---------- */
+.wm-note .cm-line.wmd-blank {
+  line-height: var(--md-blank);
+}
+
+/* ---------- 列表:悬挂缩进,折行后和正文对齐 ---------- */
+.wm-note .cm-line.wmd-li {
+  padding-left: calc(var(--d, 0) * 1.65em + 1.65em) !important;
+  text-indent: -1.65em;
+}
+.wm-note .cm-line.wmd-li-cont {
+  padding-left: calc(var(--d, 0) * 1.65em + 1.65em) !important;
+}
+.wm-note .wmd-li > * {
+  text-indent: 0;
+}
+.wm-note .wmd-bullet,
+.wm-note .wmd-number {
+  display: inline-block;
+  width: 1.65em;
+  text-indent: 0;
+  color: var(--accent);
+  user-select: none;
+}
+.wm-note .wmd-bullet {
+  font-weight: 700;
+  padding-left: 0.3em;
+}
+.wm-note .wmd-number {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  font-size: 0.95em;
+}
+.wm-note .wmd-list-src {
+  color: var(--accent);
+}
+.wm-note .wmd-checkbox {
+  display: inline-block;
+  width: 1.08em;
+  height: 1.08em;
+  margin-right: 0.57em;
+  vertical-align: -0.17em;
+  border: 1.6px solid color-mix(in srgb, var(--fg) 40%, var(--bg));
+  border-radius: 5px;
+  cursor: pointer;
+  position: relative;
+  text-indent: 0;
+  transition: background 0.12s, border-color 0.12s;
+}
+.wm-note .wmd-checkbox:hover {
+  border-color: var(--accent);
+}
+.wm-note .wmd-checkbox.wmd-checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.wm-note .wmd-checkbox.wmd-checked::after {
+  content: "";
+  position: absolute;
+  left: 0.33em;
+  top: 0.1em;
+  width: 0.26em;
+  height: 0.52em;
+  border: solid #fff;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.wm-note .wmd-task-done {
+  color: var(--faint);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--fg) 30%, transparent);
+}
+.wm-note .wmd-ol-mark {
+  color: var(--accent);
+}
+
+/* ---------- 引用:带色块的卡片 ---------- */
+.wm-note .cm-line.wmd-quote {
+  --q: color-mix(in srgb, var(--fg) 26%, var(--bg));
+  border-left: 3px solid var(--q);
+  padding-left: 16px !important;
+  padding-right: 14px !important;
+  background: var(--surface);
+  color: color-mix(in srgb, var(--fg) 72%, var(--bg));
+}
+.wm-note .cm-line.wmd-quote-first {
+  padding-top: 8px !important;
+  border-top-right-radius: var(--radius);
+}
+.wm-note .cm-line.wmd-quote-last {
+  padding-bottom: 8px !important;
+  border-bottom-right-radius: var(--radius);
+}
+/* GitHub 提示块 */
+.wm-note .cm-line.wmd-callout {
+  color: var(--text);
+  background: color-mix(in srgb, var(--q) 7%, var(--bg));
+}
+.wm-note .cm-line.wmd-callout-note {
+  --q: #2f81f7;
+}
+.wm-note .cm-line.wmd-callout-tip {
+  --q: #2da44e;
+}
+.wm-note .cm-line.wmd-callout-important {
+  --q: #8250df;
+}
+.wm-note .cm-line.wmd-callout-warning {
+  --q: #d4a72c;
+}
+.wm-note .cm-line.wmd-callout-caution {
+  --q: #e5484d;
+}
+.wm-note .wmd-callout-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--q);
+  font-weight: 700;
+  font-size: 0.95em;
+}
+.wm-note .wmd-hr {
+  display: inline-block;
+  width: 100%;
+  height: 1px;
+  vertical-align: middle;
+  background: linear-gradient(90deg, transparent, var(--line) 12%, var(--line) 88%, transparent);
+}
+
+/* ---------- 代码块:圆角卡片 ---------- */
+.wm-note .cm-line.wmd-code {
+  font-family: var(--md-code-font);
+  font-size: 0.85em;
+  line-height: 1.65;
+  background: var(--surface);
+  border-left: 1px solid var(--hair);
+  border-right: 1px solid var(--hair);
+  padding: 0 20px !important;
+  color: var(--fg);
+}
+.wm-note .cm-line.wmd-code-first {
+  border-top: 1px solid var(--hair);
+  border-radius: var(--radius) var(--radius) 0 0;
+  padding-top: 6px !important;
+}
+.wm-note .cm-line.wmd-code-last {
+  border-bottom: 1px solid var(--hair);
+  border-radius: 0 0 var(--radius) var(--radius);
+  padding-bottom: 8px !important;
+}
+.wm-note .cm-line.wmd-code-fence-hidden {
+  height: 14px;
+  overflow: hidden;
+  padding: 0 !important;
+}
+.wm-note .wmd-code-header {
+  display: inline-flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--ui-font);
+  font-size: 11px;
+  color: var(--faint);
+}
+.wm-note .wmd-code-lang {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: lowercase;
+}
+.wm-note .wmd-code-copy {
+  border: 1px solid var(--hair);
+  background: var(--bg);
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+  padding: 1px 8px;
+  border-radius: 6px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.wm-note .cm-line:hover .wmd-code-copy {
+  opacity: 1;
+}
+.wm-note .wmd-code-copy:hover {
+  color: var(--heading);
+}
+.wm-note .wmd-empty {
+  display: inline-block;
+}
+
+/* 代码高亮(classHighlighter 产生的 tok-* 类):GitHub 风格配色 */
+.wm-note .wmd-code .tok-keyword,
+.wm-note .wmd-code .tok-operatorKeyword,
+.wm-note .wmd-code .tok-controlKeyword,
+.wm-note .wmd-code .tok-modifier {
+  color: #cf222e;
+}
+.wm-note .wmd-code .tok-string,
+.wm-note .wmd-code .tok-string2,
+.wm-note .wmd-code .tok-regexp {
+  color: #0a3069;
+}
+.wm-note .wmd-code .tok-number,
+.wm-note .wmd-code .tok-bool,
+.wm-note .wmd-code .tok-atom,
+.wm-note .wmd-code .tok-propertyName {
+  color: #0550ae;
+}
+.wm-note .wmd-code .tok-comment {
+  color: #6e7781;
+  font-style: italic;
+}
+.wm-note .wmd-code .tok-variableName.tok-definition,
+.wm-note .wmd-code .tok-function,
+.wm-note .wmd-code .tok-propertyName.tok-definition,
+.wm-note .wmd-code .tok-macroName {
+  color: #8250df;
+}
+.wm-note .wmd-code .tok-typeName,
+.wm-note .wmd-code .tok-className,
+.wm-note .wmd-code .tok-namespace {
+  color: #953800;
+}
+.wm-note .wmd-code .tok-tagName {
+  color: #116329;
+}
+.wm-note .wmd-code .tok-attributeName {
+  color: #0550ae;
+}
+.wm-dark .wm-note .wmd-code .tok-keyword,
+.wm-dark .wm-note .wmd-code .tok-operatorKeyword,
+.wm-dark .wm-note .wmd-code .tok-controlKeyword,
+.wm-dark .wm-note .wmd-code .tok-modifier,
+.wm-dark .wm-note .wmd-code .tok-keyword {
+  color: #ff7b72;
+}
+.wm-dark .wm-note .wmd-code .tok-string,
+.wm-dark .wm-note .wmd-code .tok-string2,
+.wm-dark .wm-note .wmd-code .tok-regexp,
+.wm-dark .wm-note .wmd-code .tok-string,
+.wm-dark .wm-note .wmd-code .tok-string2 {
+  color: #a5d6ff;
+}
+.wm-dark .wm-note .wmd-code .tok-number,
+.wm-dark .wm-note .wmd-code .tok-bool,
+.wm-dark .wm-note .wmd-code .tok-atom,
+.wm-dark .wm-note .wmd-code .tok-propertyName,
+.wm-dark .wm-note .wmd-code .tok-attributeName {
+  color: #79c0ff;
+}
+.wm-dark .wm-note .wmd-code .tok-comment {
+  color: #8b949e;
+}
+.wm-dark .wm-note .wmd-code .tok-function,
+.wm-dark .wm-note .wmd-code .tok-variableName.tok-definition,
+.wm-dark .wm-note .wmd-code .tok-macroName {
+  color: #d2a8ff;
+}
+.wm-dark .wm-note .wmd-code .tok-typeName,
+.wm-dark .wm-note .wmd-code .tok-className,
+.wm-dark .wm-note .wmd-code .tok-namespace {
+  color: #ffa657;
+}
+.wm-dark .wm-note .wmd-code .tok-tagName {
+  color: #7ee787;
+}
+
+/* ---------- 图片 ---------- */
+.wm-note .wmd-image {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+  margin: 0.45em 0;
+  text-indent: 0;
+}
+.wm-note .wmd-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 72vh;
+  border-radius: var(--radius);
+  box-shadow: 0 0 0 1px var(--hair), 0 8px 24px -14px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+}
+.wm-note .wmd-image-block {
+  display: block;
+  padding: 4px 0 12px;
+}
+.wm-note .wmd-image-block img {
+  opacity: 0.9;
+}
+.wm-note .wmd-image-broken {
+  padding: 8px 12px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: 0.85em;
+  font-family: var(--ui-font);
+}
+.wm-note .wmd-pending {
+  display: inline-block;
+  padding: 2px 10px;
+  margin: 0 4px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: 500 12px var(--ui-font);
+  animation: wmd-pulse 1.2s ease-in-out infinite;
+}
+@keyframes wmd-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* ---------- 表格:圆角外框 + 表头底色 + 斑马纹 ---------- */
+.wm-note .wmd-table {
+  overflow-x: auto;
+  padding: 8px 0 10px;
+  cursor: text;
+}
+.wm-note .wmd-table table {
+  border-collapse: separate;
+  border-spacing: 0;
+  min-width: 50%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  font-size: 0.93em;
+  line-height: 1.55;
+}
+.wm-note .wmd-table th,
+.wm-note .wmd-table td {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--hair);
+  border-right: 1px solid var(--hair);
+  text-align: left;
+}
+.wm-note .wmd-table th:last-child,
+.wm-note .wmd-table td:last-child {
+  border-right: none;
+}
+.wm-note .wmd-table tr:last-child td {
+  border-bottom: none;
+}
+.wm-note .wmd-table th {
+  background: var(--surface-2);
+  color: var(--heading);
+  font-weight: 650;
+  border-bottom-color: var(--line);
+}
+.wm-note .wmd-table tbody tr:nth-child(even) td {
+  background: var(--surface);
+}
+.wm-note .wmd-table tbody tr:hover td {
+  background: var(--accent-soft);
+}
+.wm-note .wmd-table code {
+  font-family: var(--md-code-font);
+  font-size: 0.88em;
+  padding: 0.1em 0.38em;
+  border-radius: 5px;
+  color: var(--code-ink);
+  background: var(--code-ink-bg);
+}
+.wm-note .wmd-table strong {
+  color: var(--heading);
+  -webkit-text-stroke: 0.25px currentColor;
+}
+.wm-note .wmd-table img {
+  max-height: 120px;
+  vertical-align: middle;
+  border-radius: 6px;
+}
+.wm-note .wmd-table a {
+  color: var(--link);
+}
+.wm-note .cm-line.wmd-table-src {
+  font-family: var(--md-code-font);
+  font-size: 0.86em;
+  white-space: pre;
+  color: var(--muted);
+}
+

@@ -7,7 +7,13 @@ export type OutMsg =
   | { type: "export"; format: "png" | "svg" | "md"; data: string; encoding: "base64" | "utf8"; defaultName: string; note?: string }
   | { type: "openLink"; target: string }
   | { type: "openText" }
-  | { type: "notify"; level: "info" | "warn" | "error"; message: string };
+  /** 画布自己进不了全屏时(VS Code webview 的 iframe 不允许),请宿主切换全屏 */
+  | { type: "fullscreen" }
+  | { type: "notify"; level: "info" | "warn" | "error"; message: string }
+  /** 粘贴的图片交给宿主写到 <导图名>.assets/,宿主用 imageSaved 回复相对路径 */
+  | { type: "saveImage"; reqId: string; data: string; ext: ImageExt };
+
+export type ImageExt = "png" | "jpg" | "gif" | "webp";
 
 /**
  * 宿主类型。vscode / obsidian:撤销、缩放等快捷键由宿主注册后转发(否则会触发宿主自己的同名快捷键);
@@ -18,9 +24,19 @@ export type HostKind = "vscode" | "obsidian" | "preview";
 export type HostCommand = "undo" | "redo" | "zoomIn" | "zoomOut" | "fit" | "export" | "find" | "replace";
 
 export type InMsg =
-  | { type: "init"; text: string; lang: string; fileName: string; host: HostKind }
+  /** baseUri:.wmind 所在目录对应的可访问地址(以 / 结尾),用来显示相对路径的图片 */
+  | { type: "init"; text: string; lang: string; fileName: string; host: HostKind; baseUri?: string }
+  | { type: "imageSaved"; reqId: string; src?: string; error?: string }
   | { type: "update"; text: string }
   | { type: "command"; command: HostCommand };
+
+/**
+ * 输入框里阻止按键冒泡时要放过 ⌘ / Ctrl 组合键:VS Code 的 webview 在 window 上监听这些按键,
+ * 由它执行复制、粘贴、剪切、全选再转回页面;拦掉之后这些操作都会失效
+ */
+export function stopKey(e: { metaKey: boolean; ctrlKey: boolean; stopPropagation(): void }): void {
+  if (!e.metaKey && !e.ctrlKey) e.stopPropagation();
+}
 
 export interface Host {
   post(msg: OutMsg): void;

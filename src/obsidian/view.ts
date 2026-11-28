@@ -8,6 +8,7 @@ import { App } from "../../webview/src/App";
 import type { Host, HostCommand, InMsg, OutMsg } from "../../webview/src/host";
 import type WeilanxMindMapPlugin from "./main";
 import { t } from "./i18n";
+import { newImagePath } from "../core/assets";
 
 export const VIEW_TYPE = "weilanx-mind-map";
 
@@ -112,7 +113,10 @@ export class WmindView extends TextFileView {
   private onMessage(m: OutMsg): void {
     switch (m.type) {
       case "ready":
-        this.emit({ type: "init", text: this.lastText, lang: moment.locale(), fileName: this.file?.basename ?? "mindmap", host: "obsidian" });
+        this.emit({ type: "init", text: this.lastText, lang: moment.locale(), fileName: this.file?.basename ?? "mindmap", host: "obsidian", baseUri: this.baseUri() });
+        return;
+      case "saveImage":
+        void this.saveImage(m.reqId, m.data, m.ext);
         return;
       case "edit":
         this.lastText = m.text;
@@ -132,6 +136,39 @@ export class WmindView extends TextFileView {
         return;
       case "openText":
         return; // Obsidian 没有通用的文本编辑器,画布不会显示这个按钮
+      case "fullscreen":
+        return; // Obsidian 里画布直接用浏览器全屏接口,用不到宿主
+    }
+  }
+
+  private dirPath(): string {
+    return this.file?.parent?.path ?? "";
+  }
+
+  /** 导图所在目录的资源地址(app://…/目录/),相对路径的图片拼在后面 */
+  private baseUri(): string {
+    const dir = this.dirPath();
+    const url = this.app.vault.adapter.getResourcePath(normalizePath(dir || "/"));
+    return url.replace(/\?.*$/, "").replace(/\/?$/, "/");
+  }
+
+  /** 粘贴的图片写到 <导图名>.assets/ 下,把相对路径回给画布 */
+  private async saveImage(reqId: string, data: string, ext: string): Promise<void> {
+    const file = this.file;
+    if (!file) {
+      this.emit({ type: "imageSaved", reqId, error: t("没有打开文件", "No file is open") });
+      return;
+    }
+    const dir = this.dirPath();
+    const full = (rel: string) => normalizePath(dir ? `${dir}/${rel}` : rel);
+    try {
+      const rel = await newImagePath(file.basename, ext, (r) => !!this.app.vault.getAbstractFileByPath(full(r)));
+      const folder = full(rel.slice(0, rel.lastIndexOf("/")));
+      if (!this.app.vault.getAbstractFileByPath(folder)) await this.app.vault.createFolder(folder);
+      await this.app.vault.createBinary(full(rel), base64ToBuffer(data));
+      this.emit({ type: "imageSaved", reqId, src: rel });
+    } catch (err) {
+      this.emit({ type: "imageSaved", reqId, error: (err as Error).message });
     }
   }
 

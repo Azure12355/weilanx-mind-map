@@ -126,6 +126,7 @@ function jsonTree(t: Topic): unknown {
   if (t.labels) o.labels = t.labels;
   if (t.note) o.note = t.note;
   if (t.link) o.link = t.link;
+  if (t.image) o.image = t.image.src;
   if (t.children?.length) o.children = t.children.map(jsonTree);
   return o;
 }

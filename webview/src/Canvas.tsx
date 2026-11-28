@@ -8,6 +8,7 @@ import { SELECTION_COLOR, withAlpha } from "../../src/core/theme";
 import type { Scene } from "./scene";
 import { TopicNode } from "./TopicNode";
 import { Rough } from "./rough";
+import { imageBroken } from "./images";
 
 export interface Viewport {
   x: number;
@@ -30,6 +31,8 @@ export interface CanvasApi {
   addFloating(pos: Point): void;
   createRelationship(from: string, to: string): void;
   setControls(relId: string, controls: [Point, Point], commit: boolean): void;
+  /** 拖动图片缩放手柄松手后,写入新的显示尺寸 */
+  resizeImage(id: string, w: number, h: number): void;
   cancelLinking(): void;
   focusCapture(): void;
   /** 在主题上右键,坐标是窗口坐标 */
@@ -61,7 +64,11 @@ type Drag =
   | { mode: "pan"; sx: number; sy: number; vx: number; vy: number; moved: boolean }
   | { mode: "marquee"; x0: number; y0: number; x1: number; y1: number; base: string[] }
   | { mode: "node"; ids: string[]; sx: number; sy: number; dx: number; dy: number; moved: boolean; drop: DropTarget | null; grab: Point; clickId: string; plain: boolean }
-  | { mode: "handle"; relId: string; which: 0 | 1; controls: [Point, Point] };
+  | { mode: "handle"; relId: string; which: 0 | 1; controls: [Point, Point] }
+  | { mode: "img"; id: string; sx: number; w0: number; h0: number; w: number; h: number };
+
+const IMG_MIN_W = 40;
+const IMG_MAX_W = 800;
 
 export function Canvas({ doc, scene, selection, linkingFrom, readOnly, viewport, setViewport, onSize, spaceHeld, api, showBranches, showRelationships, matches, currentMatch, pending }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -230,6 +237,10 @@ export function Canvas({ doc, scene, selection, linkingFrom, readOnly, viewport,
         c[d.which] = { x: Math.round(p.x - (box.x + box.w / 2)), y: Math.round(p.y - (box.y + box.h / 2)) };
         setD({ ...d, controls: c });
         api.setControls(d.relId, c, false);
+      } else if (d.mode === "img") {
+        // 按原比例缩放,只看水平方向的拖动距离
+        const w = Math.round(Math.max(IMG_MIN_W, Math.min(IMG_MAX_W, d.w0 + (e.clientX - d.sx) / vpRef.current.k)));
+        setD({ ...d, w, h: Math.max(1, Math.round((w * d.h0) / d.w0)) });
       }
     };
     const onUp = () => {
@@ -244,6 +255,8 @@ export function Canvas({ doc, scene, selection, linkingFrom, readOnly, viewport,
         else if (!d.moved && d.plain) api.select([d.clickId]);
       } else if (d.mode === "handle") {
         api.setControls(d.relId, d.controls, true);
+      } else if (d.mode === "img") {
+        if (d.w !== d.w0 || d.h !== d.h0) api.resizeImage(d.id, d.w, d.h);
       }
       api.focusCapture();
     };
@@ -283,6 +296,12 @@ export function Canvas({ doc, scene, selection, linkingFrom, readOnly, viewport,
       case "note-icon":
         api.openNote(id);
         return;
+      case "img-handle": {
+        const m = scene.metrics.get(id);
+        if (!m || readOnly) return;
+        setD({ mode: "img", id, sx: e.clientX, w0: m.imgW, h0: m.imgH, w: m.imgW, h: m.imgH });
+        return;
+      }
       case "handle": {
         const relId = target!.dataset.rel!;
         const which = Number(target!.dataset.which) as 0 | 1;
@@ -516,6 +535,7 @@ export function Canvas({ doc, scene, selection, linkingFrom, readOnly, viewport,
     const hasKids = !!topic?.children?.length;
     const canFold = hasKids && !(box.id === doc.root.id);
     const dropTarget = nodeDrag?.drop?.type === "child" && nodeDrag.drop.parentId === box.id;
+    const img = topic?.image;
     return (
       <TopicNode
         key={(ghost ? "g-" : "") + box.id}
@@ -528,6 +548,8 @@ export function Canvas({ doc, scene, selection, linkingFrom, readOnly, viewport,
         fold={canFold && !ghost ? { collapsed: !!topic!.collapsed, count: topic!.collapsed ? countDescendants(topic!) : 0 } : undefined}
         ghost={ghost}
         background={P.background}
+        imgBroken={!!img && imageBroken(img.src)}
+        imgHandle={!!img && !ghost && !readOnly && selection.length === 1 && selection[0] === box.id}
       />
     );
   };
@@ -544,6 +566,9 @@ export function Canvas({ doc, scene, selection, linkingFrom, readOnly, viewport,
   const v = viewport;
   const marquee = drag?.mode === "marquee" ? normRect(drag.x0, drag.y0, drag.x1, drag.y1) : null;
   const linkSrc = linkingFrom ? L.nodes.get(linkingFrom) : null;
+  const imgDrag = drag?.mode === "img" ? drag : null;
+  const imgBox = imgDrag ? L.nodes.get(imgDrag.id) : null;
+  const imgM = imgDrag ? scene.metrics.get(imgDrag.id) : null;
 
   return (
     <div
@@ -575,6 +600,15 @@ export function Canvas({ doc, scene, selection, linkingFrom, readOnly, viewport,
               strokeWidth={3}
               strokeLinecap="round"
             />
+          )}
+          {imgDrag && imgBox && imgM && (
+            <g className="wm-ui" transform={`translate(${imgBox.x + imgM.imgX},${imgBox.y + imgM.imgY})`}>
+              <rect width={imgDrag.w} height={imgDrag.h} fill={withAlpha(SELECTION_COLOR, 0.12)} stroke="#fff" strokeWidth={4 / v.k} />
+              <rect width={imgDrag.w} height={imgDrag.h} fill="none" stroke={SELECTION_COLOR} strokeWidth={2 / v.k} strokeDasharray={`${5 / v.k} ${3 / v.k}`} />
+              <text x={imgDrag.w + 6} y={imgDrag.h} fontSize={11 / v.k} fill={SELECTION_COLOR} fontFamily="sans-serif">
+                {imgDrag.w} × {imgDrag.h}
+              </text>
+            </g>
           )}
           {marquee && <rect className="wm-ui" x={marquee.x} y={marquee.y} width={marquee.w} height={marquee.h} fill={withAlpha(SELECTION_COLOR, 0.08)} stroke={SELECTION_COLOR} strokeWidth={1 / v.k} />}
           {linkSrc && pointer && (

@@ -5,6 +5,7 @@ import { SELECTION_COLOR, withAlpha, type ResolvedStyle } from "../../src/core/t
 import type { Shape } from "../../src/core/types";
 import { Rough } from "./rough";
 import { ICON_SIZE, LABEL_FONT_SIZE, LABEL_HEIGHT, type Content, type Metrics } from "./measure";
+import { resolveSrc } from "./images";
 
 export function shapePath(shape: Shape, w: number, h: number, root = false): string {
   switch (shape) {
@@ -81,7 +82,8 @@ function Marker({ id, x, y, size }: { id: string; x: number; y: number; size: nu
 
 function NoteIcon({ x, y, color }: { x: number; y: number; color: string }) {
   return (
-    <g transform={`translate(${x},${y})`} data-kind="note-icon">
+    <g transform={`translate(${x},${y})`} data-kind="note-icon" style={{ cursor: "pointer" }}>
+      <rect x={0} y={0} width={14} height={14} fill="transparent" />
       <rect x={1.5} y={0.5} width={11} height={13} rx={2} fill="none" stroke={color} strokeWidth={1.3} />
       <path d="M4,4.5 H10 M4,7.5 H10 M4,10.5 H8" stroke={color} strokeWidth={1.2} strokeLinecap="round" />
     </g>
@@ -90,7 +92,7 @@ function NoteIcon({ x, y, color }: { x: number; y: number; color: string }) {
 
 function LinkIcon({ x, y, color }: { x: number; y: number; color: string }) {
   return (
-    <g transform={`translate(${x},${y})`} data-kind="link-icon">
+    <g transform={`translate(${x},${y})`} data-kind="link-icon" style={{ cursor: "pointer" }}>
       <rect x={0} y={0} width={14} height={14} fill="transparent" />
       <path
         d="M6,8 a2.6,2.6 0 0 0 3.7,0 l2.2,-2.2 a2.6,2.6 0 0 0 -3.7,-3.7 l-0.9,0.9 M8,6 a2.6,2.6 0 0 0 -3.7,0 l-2.2,2.2 a2.6,2.6 0 0 0 3.7,3.7 l0.9,-0.9"
@@ -101,6 +103,25 @@ function LinkIcon({ x, y, color }: { x: number; y: number; color: string }) {
       />
     </g>
   );
+}
+
+/** 节点图片;加载失败时显示灰框和断图标记,尺寸不变 */
+function NodeImage({ src, x, y, w, h, broken }: { src: string; x: number; y: number; w: number; h: number; broken: boolean }) {
+  if (broken) {
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    return (
+      <g>
+        <rect x={x} y={y} width={w} height={h} rx={4} fill="rgba(128,128,128,0.12)" stroke="rgba(128,128,128,0.45)" strokeDasharray="4 3" />
+        <g transform={`translate(${cx - 10},${cy - 9})`} stroke="rgba(128,128,128,0.8)" strokeWidth={1.4} fill="none" strokeLinecap="round" strokeLinejoin="round">
+          <rect x={1} y={1} width={18} height={15} rx={2} />
+          <path d="M4,13 L8,8 L11,11 L13,9 L17,13" />
+          <path d="M0,18 L20,0" />
+        </g>
+      </g>
+    );
+  }
+  return <image href={resolveSrc(src)} x={x} y={y} width={w} height={h} preserveAspectRatio="xMidYMid meet" style={{ clipPath: "inset(0 round 4px)" }} />;
 }
 
 export interface FoldInfo {
@@ -118,6 +139,10 @@ interface Props {
   fold?: FoldInfo;
   ghost?: boolean;
   background: string;
+  /** 节点图片加载失败 */
+  imgBroken?: boolean;
+  /** 显示图片缩放手柄(单选带图节点时) */
+  imgHandle?: boolean;
 }
 
 function foldPos(box: NodeBox): { x: number; y: number } {
@@ -127,7 +152,7 @@ function foldPos(box: NodeBox): { x: number; y: number } {
   return { x: lx, y: box.h + 9 };
 }
 
-export const TopicNode = memo(function TopicNode({ box, style: s, m, content, selected, dropTarget, fold, ghost, background }: Props) {
+export const TopicNode = memo(function TopicNode({ box, style: s, m, content, selected, dropTarget, fold, ghost, background, imgBroken, imgHandle }: Props) {
   const { w, h } = box;
   const fill = s.fill === "none" ? "transparent" : s.fill;
   const hasBorder = s.border !== "none" && s.borderWidth > 0;
@@ -170,6 +195,7 @@ export const TopicNode = memo(function TopicNode({ box, style: s, m, content, se
       ) : (
         <path d={shapePath(s.shape, w, h, s.kind === "root")} fill={fill} stroke={hasBorder ? s.border : "none"} strokeWidth={hasBorder ? s.borderWidth : 0} />
       )}
+      {content.image && m.imgW > 0 && <NodeImage src={content.image.src} x={m.imgX} y={m.imgY} w={m.imgW} h={m.imgH} broken={!!imgBroken} />}
       {(content.markers ?? []).map((id, i) => (
         <Marker key={id + i} id={id} x={m.markersX + i * (m.markerSize + 3)} y={m.markersY} size={m.markerSize} />
       ))}
@@ -210,6 +236,12 @@ export const TopicNode = memo(function TopicNode({ box, style: s, m, content, se
       <rect className="wm-ui wm-hover" x={-4} y={-4} width={w + 8} height={h + 8} rx={8} fill="none" stroke={withAlpha(SELECTION_COLOR, 0.4)} strokeWidth={1.5} />
       {selected && <rect className="wm-ui" x={-4} y={-4} width={w + 8} height={h + 8} rx={8} fill="none" stroke={SELECTION_COLOR} strokeWidth={2} />}
       {dropTarget && <rect className="wm-ui" x={-5} y={-5} width={w + 10} height={h + 10} rx={9} fill={withAlpha(SELECTION_COLOR, 0.08)} stroke={SELECTION_COLOR} strokeWidth={2} strokeDasharray="5 3" />}
+      {imgHandle && m.imgW > 0 && (
+        <g className="wm-ui">
+          <rect x={m.imgX} y={m.imgY} width={m.imgW} height={m.imgH} fill="none" stroke={withAlpha(SELECTION_COLOR, 0.6)} strokeWidth={1} strokeDasharray="3 2" />
+          <rect x={m.imgX + m.imgW - 5} y={m.imgY + m.imgH - 5} width={10} height={10} rx={2} fill="#fff" stroke={SELECTION_COLOR} strokeWidth={1.5} data-kind="img-handle" data-id={box.id} style={{ cursor: "nwse-resize" }} />
+        </g>
+      )}
       {fold && fp && (
         <g className={"wm-ui wm-fold" + (fold.collapsed ? " wm-fold-on" : "")} transform={`translate(${fp.x},${fp.y})`} data-kind="fold" data-id={box.id}>
           <circle r={fold.collapsed ? 9 : 7} fill={background} stroke={s.lineColor} strokeWidth={1.5} />

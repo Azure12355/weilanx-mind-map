@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import * as fs from "fs";
 import * as path from "path";
 import { t } from "./i18n";
+import { newImagePath } from "../core/assets";
 
 /** webview → 扩展 */
 type InMsg =
@@ -10,7 +11,9 @@ type InMsg =
   | { type: "export"; format: "png" | "svg" | "md"; data: string; encoding: "base64" | "utf8"; defaultName: string; note?: string }
   | { type: "openLink"; target: string }
   | { type: "openText" }
-  | { type: "notify"; level: "info" | "warn" | "error"; message: string };
+  | { type: "fullscreen" }
+  | { type: "notify"; level: "info" | "warn" | "error"; message: string }
+  | { type: "saveImage"; reqId: string; data: string; ext: string };
 
 /** 扩展 → webview 的快捷键命令 */
 export type HostCommand = "undo" | "redo" | "zoomIn" | "zoomOut" | "fit" | "export" | "find" | "replace";
@@ -51,7 +54,7 @@ export class MindMapController {
   ) {
     panel.webview.options = {
       enableScripts: true,
-      localResourceRoots: [vscode.Uri.file(path.join(context.extensionPath, "out", "webview"))],
+      localResourceRoots: [vscode.Uri.file(path.join(context.extensionPath, "out", "webview")), ...(this.dirUri() ? [this.dirUri()!] : [])],
     };
     panel.webview.html = this.getHtml();
 
@@ -100,7 +103,11 @@ export class MindMapController {
           lang: vscode.env.language,
           fileName: path.basename(this.document.uri.fsPath, ".wmind"),
           host: "vscode",
+          baseUri: this.dirUri() ? this.panel.webview.asWebviewUri(this.dirUri()!).toString() + "/" : undefined,
         });
+        break;
+      case "saveImage":
+        void this.saveImage(m.reqId, m.data, m.ext);
         break;
       case "edit":
         this.lastText = m.text;
@@ -114,6 +121,12 @@ export class MindMapController {
         break;
       case "openText":
         vscode.commands.executeCommand("vscode.openWith", this.document.uri, "default");
+        break;
+      case "fullscreen":
+        // 最大化编辑器组(收起侧栏和面板)+ 窗口全屏;两者都是开关,再点一次原样还原。
+        // 不用禅模式:它默认居中布局,会把画布挤成中间一窄条
+        void vscode.commands.executeCommand("workbench.action.toggleMaximizeEditorGroup").then(undefined, () => undefined);
+        void vscode.commands.executeCommand("workbench.action.toggleFullScreen");
         break;
       case "notify": {
         const fn =
@@ -184,6 +197,38 @@ export class MindMapController {
       if (pick === reveal) vscode.commands.executeCommand("revealFileInOS", target);
     } catch (err) {
       vscode.window.showErrorMessage(t("exportFailed", (err as Error).message));
+    }
+  }
+
+  /** 导图所在目录;未保存的新文件没有目录 */
+  private dirUri(): vscode.Uri | undefined {
+    if (this.document.uri.scheme === "untitled") return undefined;
+    return vscode.Uri.joinPath(this.document.uri, "..");
+  }
+
+  /** 粘贴的图片写到 <导图名>.assets/ 下,把相对路径回给画布 */
+  private async saveImage(reqId: string, data: string, ext: string) {
+    const dir = this.dirUri();
+    const reply = (r: { src?: string; error?: string }) => this.panel.webview.postMessage({ type: "imageSaved", reqId, ...r });
+    if (!dir) {
+      reply({ error: t("imageUntitled") });
+      return;
+    }
+    try {
+      const stem = path.posix.basename(this.document.uri.path).replace(/\.wmind$/i, "");
+      const exists = async (rel: string) => {
+        try {
+          await vscode.workspace.fs.stat(vscode.Uri.joinPath(dir, ...rel.split("/")));
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      const rel = await newImagePath(stem, ext, exists);
+      await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(dir, ...rel.split("/")), Buffer.from(data, "base64"));
+      reply({ src: rel });
+    } catch (err) {
+      reply({ error: (err as Error).message });
     }
   }
 

@@ -15,6 +15,7 @@ const zh = {
   noFolder: "请先打开一个文件夹",
   imported: "已从 {0} 生成思维导图",
   importFailed: "导入失败:{0}",
+  imageUntitled: "请先保存思维导图文件,再粘贴图片",
 };
 
 const en: typeof zh = {
@@ -32,6 +33,7 @@ const en: typeof zh = {
   noFolder: "Please open a folder first",
   imported: "Mind map created from {0}",
   importFailed: "Import failed: {0}",
+  imageUntitled: "Save the mind map file before pasting images",
 };
 
 export function t(key: keyof typeof zh, ...args: string[]): string {

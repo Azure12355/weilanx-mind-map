@@ -5,8 +5,8 @@ import { OpError } from "../../src/core/ops";
 import { getTopic, indexDoc } from "../../src/core/query";
 import { markdownLosses, textToTopics, toMarkdown } from "../../src/core/markdown";
 import { relationshipGeom } from "../../src/core/layout/geometry";
-import type { Issue, MindDoc, Point, Topic } from "../../src/core/types";
-import type { Host, HostCommand, HostKind, InMsg } from "./host";
+import type { Issue, MindDoc, Point, Topic, TopicImage } from "../../src/core/types";
+import { stopKey, type Host, type HostCommand, type HostKind, type ImageExt, type InMsg } from "./host";
 import { History } from "./history";
 import { buildScene } from "./scene";
 import { Canvas, zoomAt, type CanvasApi, type DropTarget, type Viewport } from "./Canvas";
@@ -19,6 +19,8 @@ import { Outline } from "./Outline";
 import { buildSvg, svgToPngBase64 } from "./export";
 import { handFontCss, loadHandFonts } from "./handFonts";
 import { bumpFontEpoch } from "./measure";
+import { fitSize, onImageSize, primeSize, setBaseUri } from "./images";
+import { NotePopover, imageFromData, noteCommand } from "./NotePopover";
 import { setLang, t } from "./i18n";
 import { Icon } from "./icons";
 
@@ -48,6 +50,7 @@ export interface Actions {
   canRedo: boolean;
   exportAs(format: ExportFormat): void;
   openLink(id: string): void;
+  openNote(id: string): void;
   notify(msg: string): void;
 }
 
@@ -114,9 +117,31 @@ export function App({ host }: { host: Host }) {
       if (!el || el === document.body) captureRef.current?.focus({ preventScroll: true });
     });
   }, []);
-  const [panelFocus, setPanelFocus] = useState<{ field: "note" | "link"; n: number } | null>(null);
+  const [panelFocus] = useState<{ field: "note" | "link"; n: number } | null>(null);
+  /** 打开的备注弹窗 */
+  const [noteOpen, setNoteOpen] = useState<{ id: string } | null>(null);
   const [linkingFrom, setLinkingFrom] = useState<string | null>(null);
   const [dark, setDark] = useState(detectDark);
+  // 全屏:优先让画布自己全屏;VS Code webview 不允许时交给宿主切换禅模式
+  const [fullscreen, setFullscreen] = useState(false);
+  useEffect(() => {
+    const on = () => setFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", on);
+    return () => document.removeEventListener("fullscreenchange", on);
+  }, []);
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen();
+      return;
+    }
+    const el = rootRef.current;
+    // VS Code webview 的 iframe 拿不到全屏权限,交给宿主切换;宿主命令是开关,按钮状态在这里跟着翻转
+    if (hostKind === "vscode") {
+      host.post({ type: "fullscreen" });
+      setFullscreen((f) => !f);
+    } else if (el?.requestFullscreen && document.fullscreenEnabled) el.requestFullscreen().catch(() => host.post({ type: "fullscreen" }));
+    else host.post({ type: "fullscreen" });
+  };
   const [viewport, setViewportState] = useState<Viewport>({ x: 0, y: 0, k: 1 });
   const vpRef = useRef(viewport);
   const size = useRef({ w: 0, h: 0 });
@@ -170,7 +195,11 @@ export function App({ host }: { host: Host }) {
     };
   }, [doc, hand]);
 
-  const scene = useMemo(() => (doc ? buildScene(doc, dark) : null), [doc, dark, fontTick]);
+  // 图片原始尺寸加载完(或加载失败)后重新排版
+  const [imgTick, setImgTick] = useState(0);
+  useEffect(() => onImageSize(() => setImgTick((n) => n + 1)), []);
+
+  const scene = useMemo(() => (doc ? buildScene(doc, dark) : null), [doc, dark, fontTick, imgTick]);
   const sceneRef = useRef(scene);
   sceneRef.current = scene;
 
@@ -502,7 +531,7 @@ export function App({ host }: { host: Host }) {
     const world = rootRef.current?.querySelector(".wm-world") as SVGGElement | null;
     if (!world) return;
     const fontCss = s.look === "hand" ? await handFontCss(world.textContent ?? "") : "";
-    const { svg, w, h } = buildSvg(world, s.palette.background, fontCss);
+    const { svg, w, h } = await buildSvg(world, s.palette.background, fontCss);
     if (format === "svg") host.post({ type: "export", format, data: svg, encoding: "utf8", defaultName: `${name}.svg` });
     else host.post({ type: "export", format, data: await svgToPngBase64(svg, w, h, 2), encoding: "base64", defaultName: `${name}.png` });
   };
@@ -511,6 +540,67 @@ export function App({ host }: { host: Host }) {
     const tp = docRef.current && getTopic(docRef.current, id);
     if (tp?.link) host.post({ type: "openLink", target: tp.link });
   };
+
+  // ---------- 图片 ----------
+
+  const imageReqs = useRef(new Map<string, { resolve: (src: string) => void; reject: (err: Error) => void }>());
+
+  /** 图片交给宿主保存,返回相对路径和原始尺寸 */
+  const saveImage = async (blob: Blob): Promise<{ src: string; w: number; h: number }> => {
+    const ext: ImageExt = /jpe?g/.test(blob.type) ? "jpg" : /gif/.test(blob.type) ? "gif" : /webp/.test(blob.type) ? "webp" : "png";
+    const [data, size] = await Promise.all([blobToBase64(blob), imageSizeOf(blob)]);
+    const reqId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const src = await new Promise<string>((resolve, reject) => {
+      imageReqs.current.set(reqId, { resolve, reject });
+      host.post({ type: "saveImage", reqId, data, ext });
+    });
+    primeSize(src, size.w, size.h);
+    return { src, ...size };
+  };
+
+  /** 画布上粘贴图片:贴到选中的第一个节点;没选中时在中心主题下新建一个带图子主题 */
+  const pasteImage = (blob: Blob) => {
+    const target = selectedTopics()[0];
+    saveImage(blob).then(
+      ({ src, w, h }) => {
+        const d = docRef.current;
+        if (!d) return;
+        const fit = fitSize(w, h);
+        const image: TopicImage = { src, width: fit.w, height: fit.h };
+        safe(() => {
+          if (target && getTopic(d, target)) commit(ops.updateTopic(d, target, { image }), [target]);
+          else {
+            const r = ops.addChild(d, d.root.id, { text: "", image });
+            commit(r.doc, [r.id]);
+          }
+        });
+      },
+      (err: Error) => notify(t("imageSaveFailed", err.message))
+    );
+  };
+
+  const openNote = (id: string) => {
+    const d = docRef.current;
+    const tp = d && getTopic(d, id);
+    if (!tp) return;
+    if (editingRef.current) commitEdit();
+    setCtxMenu(null);
+    if (view !== "map") setView("map");
+    setSelection([id]);
+    setNoteOpen({ id });
+    reveal(id);
+  };
+  const closeNote = () => {
+    setNoteOpen(null);
+    focusCapture();
+  };
+
+  // 选中了别的节点、点了空白处(取消选中)、节点被删、切到大纲时关闭备注弹窗
+  useEffect(() => {
+    if (!noteOpen) return;
+    const ok = view === "map" && selection.length === 1 && selection[0] === noteOpen.id && !!doc && !!getTopic(doc, noteOpen.id);
+    if (!ok) setNoteOpen(null);
+  }, [noteOpen, selection, doc, view]);
 
   // ---------- 剪贴板 ----------
 
@@ -534,6 +624,12 @@ export function App({ host }: { host: Host }) {
     const onPaste = (e: ClipboardEvent) => {
       const d = docRef.current;
       if (!d || editingRef.current || inField(e) || readOnly || view !== "map") return;
+      const img = imageFromData(e.clipboardData);
+      if (img) {
+        e.preventDefault();
+        pasteImage(img);
+        return;
+      }
       const text = e.clipboardData?.getData("text/plain") ?? "";
       let topics: Topic[] | null = null;
       if (clip.current && text === clip.current.text) topics = clip.current.topics;
@@ -562,6 +658,16 @@ export function App({ host }: { host: Host }) {
   // ---------- 宿主消息 ----------
 
   const runCommand = (c: HostCommand) => {
+    // 焦点在输入框里(备注、搜索、标签、正在编辑的节点文字)时,撤销 / 重做只作用于输入框的文字
+    if (c === "undo" || c === "redo") {
+      if (noteCommand(c)) return;
+      const el = document.activeElement as HTMLElement | null;
+      const field = !!el && rootRef.current?.contains(el) && (el.tagName === "TEXTAREA" || el.tagName === "INPUT") && (el !== captureRef.current || !!editingRef.current);
+      if (field) {
+        document.execCommand(c);
+        return;
+      }
+    }
     if (c === "undo") undo();
     else if (c === "redo") redo();
     else if (c === "zoomIn") zoom(1.2);
@@ -580,10 +686,18 @@ export function App({ host }: { host: Host }) {
       if (m.type === "init") {
         setLang(m.lang);
         setHostKind(m.host);
+        setBaseUri(m.baseUri);
         fileName.current = m.fileName;
         loadRef.current(m.text, true);
       } else if (m.type === "update") loadRef.current(m.text, false);
       else if (m.type === "command") runRef.current(m.command);
+      else if (m.type === "imageSaved") {
+        const req = imageReqs.current.get(m.reqId);
+        if (!req) return;
+        imageReqs.current.delete(m.reqId);
+        if (m.src) req.resolve(m.src);
+        else req.reject(new Error(m.error ?? "?"));
+      }
     });
     host.post({ type: "ready" });
     const mo = new MutationObserver(() => setDark(detectDark()));
@@ -714,10 +828,12 @@ export function App({ host }: { host: Host }) {
     startEdit: (id) => startEdit(id),
     toggleFold: (id) => toggleFold([id]),
     openLink,
-    openNote(id) {
-      setSelection([id]);
-      setPanel(true);
-      setPanelFocus({ field: "note", n: Date.now() });
+    openNote,
+    resizeImage(id, w, h) {
+      const d = docRef.current;
+      const img = d && getTopic(d, id)?.image;
+      if (!d || !img) return;
+      commit(ops.updateTopic(d, id, { image: { ...img, width: w, height: h } }));
     },
     drop(ids: string[], target: DropTarget) {
       const d = docRef.current;
@@ -778,6 +894,7 @@ export function App({ host }: { host: Host }) {
         canRedo: history.current.canRedo,
         exportAs,
         openLink,
+        openNote,
         notify,
       }
     : null;
@@ -814,18 +931,21 @@ export function App({ host }: { host: Host }) {
     const box = scene.layout.nodes.get(targetId);
     const st = scene.styles.get(targetId);
     if (box && st) {
+      // 节点有图片时编辑框从图片下方开始,不挡住图片
+      const mt = scene.metrics.get(targetId);
+      const top = mt?.bodyTop ?? 0;
       edStyle = {
         left: box.x * v.k + v.x,
-        top: box.y * v.k + v.y,
+        top: (box.y + top) * v.k + v.y,
         minWidth: box.w * v.k,
-        minHeight: box.h * v.k,
+        minHeight: (box.h - top) * v.k,
         fontFamily: st.fontFamily,
         fontSize: st.fontSize * v.k,
         fontWeight: st.bold ? 600 : 400,
         fontStyle: st.italic ? "italic" : undefined,
         lineHeight: 1.4,
         textAlign: st.textAlign,
-        padding: `${st.padY * v.k}px ${st.padX * v.k}px`,
+        padding: `${(top ? mt!.bodyPad : st.padY) * v.k}px ${st.padX * v.k}px ${st.padY * v.k}px`,
         color: st.fill === "none" ? st.textColor : st.textColor,
         background: st.fill === "none" ? scene.palette.background : st.fill,
         borderRadius: 6 * v.k,
@@ -859,7 +979,7 @@ export function App({ host }: { host: Host }) {
 
   return (
     <div className={"wm-root wm-app" + (dark ? " wm-dark" : "")} ref={rootRef}>
-      <Toolbar actions={actions} view={view} setView={setView} panel={panel} togglePanel={() => setPanel((p) => (localStorage.setItem("wmind-panel", p ? "0" : "1"), !p))} laser={laser} toggleLaser={() => setLaser((l) => !l)} prefs={prefs} setPrefs={setPrefs} openSearch={() => openSearch("find")} />
+      <Toolbar actions={actions} view={view} setView={setView} panel={panel} togglePanel={() => setPanel((p) => (localStorage.setItem("wmind-panel", p ? "0" : "1"), !p))} laser={laser} toggleLaser={() => setLaser((l) => !l)} prefs={prefs} setPrefs={setPrefs} openSearch={() => openSearch("find")} fullscreen={fullscreen} toggleFullscreen={toggleFullscreen} />
       <div className="wm-main">
         <div className="wm-stage">
           {issues.length > 0 && (
@@ -924,6 +1044,8 @@ export function App({ host }: { host: Host }) {
                 y={ctxMenu.y}
                 onClose={closeCtxMenu}
                 items={[
+                  { icon: <Icon.note />, label: t("editNote"), run: () => openNote(ctxMenu.id) },
+                  ...(tp?.image ? [{ icon: <Icon.image />, label: t("imageRemove"), disabled: readOnly, run: () => commit(ops.updateTopic(doc, ctxMenu.id, { image: undefined })) }] : []),
                   { icon: <Icon.expand />, label: t("expandSubtree"), disabled: readOnly || !kids, run: () => setSubtreeFold(ctxMenu.id, false) },
                   { icon: <Icon.collapse />, label: t("collapseSubtree"), disabled: readOnly || !kids, run: () => setSubtreeFold(ctxMenu.id, true) },
                 ]}
@@ -949,7 +1071,7 @@ export function App({ host }: { host: Host }) {
             }}
             onKeyDown={(e) => {
               if (!editingRef.current) return;
-              e.stopPropagation();
+              stopKey(e);
               if (e.nativeEvent.isComposing || composing.current) return;
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
@@ -979,12 +1101,55 @@ export function App({ host }: { host: Host }) {
               </button>
             </div>
           )}
+          {noteOpen && view === "map" && (() => {
+            const tp = getTopic(doc, noteOpen.id);
+            const box = scene.layout.nodes.get(noteOpen.id);
+            if (!tp || !box) return null;
+            return (
+              <NotePopover
+                key={noteOpen.id}
+                note={tp.note ?? ""}
+                anchor={{ x: box.x * v.k + v.x, y: box.y * v.k + v.y, w: box.w * v.k, h: box.h * v.k }}
+                stage={size.current}
+                readOnly={readOnly}
+                hostKind={hostKind}
+                onCommit={(note) => {
+                  const d = docRef.current;
+                  if (d && getTopic(d, noteOpen.id)) commit(ops.updateTopic(d, noteOpen.id, { note: note.trim() ? note : undefined }));
+                }}
+                onClose={closeNote}
+                saveImage={(blob) => saveImage(blob).then((r) => r.src)}
+                openLink={(target) => host.post({ type: "openLink", target })}
+                notify={notify}
+              />
+            );
+          })()}
           {toast && <div className="wm-toast">{toast}</div>}
         </div>
         {panel && <FormatPanel actions={actions} scene={scene} focus={panelFocus} onClose={() => setPanel(false)} />}
       </div>
     </div>
   );
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result).split(",")[1] ?? "");
+    fr.onerror = () => reject(fr.error ?? new Error("read failed"));
+    fr.readAsDataURL(blob);
+  });
+}
+
+async function imageSizeOf(blob: Blob): Promise<{ w: number; h: number }> {
+  try {
+    const bmp = await createImageBitmap(blob);
+    const size = { w: bmp.width, h: bmp.height };
+    bmp.close();
+    return size;
+  } catch {
+    return { w: 160, h: 100 };
+  }
 }
 
 /** 复制到剪贴板的纯文本:缩进列表 */

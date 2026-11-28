@@ -21,6 +21,7 @@ import {
   Style,
   TEXT_ALIGNS,
   Topic,
+  TopicImage,
 } from "./types";
 
 export interface ParseError {
@@ -228,6 +229,25 @@ function normalizeTopic(raw: Record<string, unknown>, st: NormState): Topic {
       st.changed = true;
     }
   }
+  if (raw.image !== undefined) {
+    const img = raw.image;
+    if (typeof img === "string" && img) {
+      t.image = { src: img };
+      st.changed = true;
+    } else if (!isObj(img) || typeof img.src !== "string" || !img.src) {
+      delete t.image;
+      st.changed = true;
+    } else {
+      const out = { ...img } as TopicImage;
+      for (const k of ["width", "height"] as const) {
+        if (out[k] !== undefined && !(typeof out[k] === "number" && out[k]! > 0)) {
+          delete out[k];
+          st.changed = true;
+        }
+      }
+      t.image = out;
+    }
+  }
   if (raw.style !== undefined && !isObj(raw.style)) {
     delete t.style;
     st.changed = true;
@@ -323,6 +343,14 @@ export function validate(doc: MindDoc): Issue[] {
     for (const m of t.markers ?? []) {
       if (!markerDef(m)) issues.push({ level: "warn", message: `节点「${short(t.text)}」有未知标记「${m}」`, id: t.id });
     }
+    if (t.image !== undefined) {
+      const img = t.image as unknown;
+      if (!isObj(img) || typeof img.src !== "string" || !img.src) {
+        issues.push({ level: "warn", message: `节点「${short(t.text)}」的图片缺少 src,暂不显示`, id: t.id });
+      } else if ([img.width, img.height].some((n) => n !== undefined && !(typeof n === "number" && n > 0))) {
+        issues.push({ level: "warn", message: `节点「${short(t.text)}」的图片宽高必须是正数`, id: t.id });
+      }
+    }
     if (t.structure !== undefined && !STRUCTURES.includes(t.structure)) {
       issues.push({ level: "warn", message: `节点「${short(t.text)}」的结构「${String(t.structure)}」未知,已忽略`, id: t.id });
     }
@@ -358,7 +386,8 @@ function short(s: string): string {
 // ---------- 序列化 ----------
 
 const DOC_KEYS = ["$schema", "version", "theme", "look", "fillStyle", "structure", "root", "relationships", "floating"];
-const TOPIC_KEYS = ["id", "text", "collapsed", "structure", "position", "style", "markers", "labels", "note", "link", "summaries", "boundaries", "children"];
+const TOPIC_KEYS = ["id", "text", "collapsed", "structure", "position", "style", "markers", "labels", "note", "link", "image", "summaries", "boundaries", "children"];
+const IMAGE_KEYS = ["src", "width", "height"];
 const REF_KEYS = ["id", "from", "to", "text", "controls", "style"];
 const STYLE_KEYS = ["shape", "fill", "border", "borderWidth", "textColor", "fontSize", "bold", "italic", "strike", "lineColor", "lineWidth", "lineStyle", "fillStyle", "textAlign"];
 
@@ -407,6 +436,8 @@ function serTopic(t: Topic): Record<string, unknown> {
         return v === "" ? undefined : isEmpty(v) ? undefined : v;
       case "style":
         return serStyle(v);
+      case "image":
+        return isObj(v) && typeof v.src === "string" && v.src ? ordered(v, IMAGE_KEYS, (_k, x) => (x === undefined || x === null ? undefined : x)) : undefined;
       case "summaries":
       case "boundaries":
         return isEmpty(v) ? undefined : (v as Range[]).map((r) => serRef(r));
